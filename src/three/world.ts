@@ -4,10 +4,12 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { HELMET_FIGURES, drawFace, humanParts, type Avatar, type FigureId } from '../game/avatar';
 import { buildLevel, isSolid, type Level } from '../game/engine';
-import { ANSWER_COLORS, B, COLOR_BLOCKS, THEMES, isSolidChar, type GameDef, type Theme, type Weather } from '../game/types';
+import { ANSWER_COLORS, B, COLOR_BLOCKS, THEMES, isSolidChar, type GameDef, type Theme, type ThemeId, type Weather } from '../game/types';
+import { PALETTES, Scenery, buildDecor, buildUnderside, groundMaterials, hazardTextures, plasticTexture } from './scenery';
 
 export type Quality = 'high' | 'low';
 
@@ -23,29 +25,6 @@ function canvasTex(size: number, draw: (ctx: CanvasRenderingContext2D, s: number
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
-}
-
-let blockTex: THREE.Texture | null = null;
-function blockTexture() {
-  return (blockTex ??= canvasTex(128, (ctx, s) => {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, s, s);
-    for (let i = 0; i < 900; i++) {
-      const v = 225 + Math.random() * 30;
-      ctx.fillStyle = `rgb(${v},${v},${v})`;
-      ctx.fillRect(Math.random() * s, Math.random() * s, 2, 2);
-    }
-    const b = s * 0.07;
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.fillRect(0, 0, s, b);
-    ctx.fillRect(0, 0, b, s);
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    ctx.fillRect(0, s - b, s, b);
-    ctx.fillRect(s - b, 0, b, s);
-    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, s - 2, s - 2);
-  }));
 }
 
 function padTopTexture(letter: string) {
@@ -750,15 +729,15 @@ class WeatherFx {
   constructor(readonly kind: Weather) {
     const box = 44;
     if (kind === 'rain' || kind === 'storm') {
-      const n = kind === 'storm' ? 2600 : 1600;
+      const n = kind === 'storm' ? 1700 : 1000;
       this.rainPos = new Float32Array(n * 6);
       for (let i = 0; i < n; i++) {
         const x = (Math.random() - 0.5) * box, y = Math.random() * 26, z = (Math.random() - 0.5) * box;
-        this.rainPos.set([x, y, z, x, y - 0.6, z], i * 6);
+        this.rainPos.set([x, y, z, x, y - 0.45, z], i * 6);
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
-      this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#a9d6ff', transparent: true, opacity: 0.45 }));
+      this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#cfe6ff', transparent: true, opacity: 0.2, depthWrite: false }));
       this.rain.frustumCulled = false;
       this.group.add(this.rain);
     }
@@ -799,7 +778,7 @@ class WeatherFx {
         p[i + 2] = wrap(p[i + 2] + wind.z * 0.5 * dt);
         if (p[i + 1] < -2) p[i + 1] += 28;
         p[i + 3] = p[i] - wind.x * 0.05;
-        p[i + 4] = p[i + 1] - 0.6;
+        p[i + 4] = p[i + 1] - 0.45;
         p[i + 5] = p[i + 2] - wind.z * 0.05;
       }
       this.rain!.geometry.attributes.position.needsUpdate = true;
@@ -879,7 +858,17 @@ export class WorldView {
   private hemi = new THREE.HemisphereLight('#ffffff', '#445', 1);
   private sun = new THREE.DirectionalLight('#ffffff', 2);
   private sky: THREE.Mesh;
-  private skyUniforms = { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() } };
+  private skyUniforms = {
+    top: { value: new THREE.Color() },
+    bottom: { value: new THREE.Color() },
+    sunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3) },
+    sunCol: { value: new THREE.Color('#fff1d6') },
+    sunSize: { value: 1 },
+  };
+  private scenery: Scenery | null = null;
+  private themeId: ThemeId = 'day';
+  private sunOffset = new THREE.Vector3(22, 30, 14);
+  private sunDir = new THREE.Vector3();
   private stars: THREE.Points;
   private levelGroup = new THREE.Group();
   private dynGroup = new THREE.Group();
@@ -936,10 +925,20 @@ export class WorldView {
         fog: false,
         uniforms: this.skyUniforms,
         vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader:
-          'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = clamp(vP.y*1.4+0.25,0.0,1.0); gl_FragColor = vec4(mix(bottom, top, h),1.0); }',
+        fragmentShader: /* glsl */ `
+          uniform vec3 top; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform float sunSize;
+          varying vec3 vP;
+          void main() {
+            vec3 d = normalize(vP);
+            float h = clamp(d.y * 1.3 + 0.22, 0.0, 1.0);
+            vec3 col = mix(bottom, top, pow(h, 0.75));
+            float s = max(dot(d, normalize(sunDir)), 0.0);
+            col += sunCol * (smoothstep(0.9993 - 0.0004 * sunSize, 0.9997, s) * 3.0 + pow(s, 40.0) * 0.45 + pow(s, 6.0) * 0.16);
+            gl_FragColor = vec4(col, 1.0);
+          }`,
       }),
     );
+    this.sky.renderOrder = -1;
     this.scene.add(this.sky);
     const starGeo = new THREE.BufferGeometry();
     const sp = new Float32Array(900 * 3);
@@ -968,6 +967,22 @@ export class WorldView {
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), quality === 'high' ? 0.5 : 0.32, 0.45, 0.95);
       this.composer.addPass(this.bloom);
+      this.composer.addPass(
+        new ShaderPass({
+          uniforms: { tDiffuse: { value: null }, amount: { value: 0.32 } },
+          vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+          fragmentShader: /* glsl */ `
+            uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
+            void main() {
+              vec4 c = texture2D(tDiffuse, vUv);
+              float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+              c.rgb = max(mix(vec3(l), c.rgb, 1.1), 0.0);
+              float v = 1.0 - smoothstep(0.35, 0.95, length((vUv - 0.5) * vec2(1.15, 1.0)) * 1.3);
+              c.rgb *= mix(1.0 - amount, 1.0, v);
+              gl_FragColor = c;
+            }`,
+        }),
+      );
       this.composer.addPass(new OutputPass());
     }
   }
@@ -985,12 +1000,24 @@ export class WorldView {
     this.game = def;
     this.theme = THEMES[def.theme] ?? THEMES.day;
     this.dayNight = def.dayNight;
+    this.themeId = (def.theme in THEMES ? def.theme : 'day') as ThemeId;
+    const pal = PALETTES[this.themeId];
     const spooky = def.mood === 'suspense';
-    this.scene.fog = spooky ? new THREE.Fog(this.theme.fog, 4, 30) : new THREE.Fog(this.theme.fog, 30, 110);
+    this.scene.fog = spooky ? new THREE.Fog(this.theme.fog, 4, 34) : new THREE.Fog(this.theme.fog, 55, 290);
     this.renderer.toneMappingExposure = spooky ? 0.8 : 1.05;
-    this.applySky(0);
-    this.sun.position.set(def.w / 2 + 18, 30, def.d / 2 + 10);
+    this.sun.color.set(pal.sun);
+    this.skyUniforms.sunCol.value.set(pal.sun);
+    this.skyUniforms.sunSize.value = this.themeId === 'night' ? 0.6 : this.themeId === 'sunset' ? 2.2 : 1;
+    this.sunOffset.set(...pal.sunPos);
+    this.sun.position.set(def.w / 2, 0, def.d / 2).add(this.sunOffset);
     this.sun.target.position.set(def.w / 2, 0, def.d / 2);
+    this.applySky(0);
+    if (this.scenery) {
+      this.scene.remove(this.scenery.group);
+      this.scenery.dispose();
+    }
+    this.scenery = new Scenery(def, this.themeId, this.quality);
+    this.scene.add(this.scenery.group);
     this.sun.shadow.camera.updateProjectionMatrix();
     this.weather?.dispose();
     if (this.weather) this.scene.remove(this.weather.group);
@@ -1021,6 +1048,8 @@ export class WorldView {
     const { w, h, d } = def;
     const box = new THREE.BoxGeometry(1, 1, 1);
     const plain: [number, number, number, string][] = [];
+    const groundTop: number[][] = [];
+    const groundBuried: number[][] = [];
     const kills: number[][] = [];
     const pads: number[][] = [];
     const answers: Record<string, number[][]> = { A: [], B: [], C: [], D: [] };
@@ -1034,7 +1063,9 @@ export class WorldView {
           if (c === B.EMPTY) continue;
           if (c === '#' || c in COLOR_BLOCKS) {
             const hidden = covered(x + 1, y, z) && covered(x - 1, y, z) && covered(x, y + 1, z) && covered(x, y - 1, z) && covered(x, y, z + 1) && covered(x, y, z - 1);
-            if (!hidden) plain.push([x, y, z, c === '#' ? this.theme.block : COLOR_BLOCKS[c]]);
+            if (hidden) continue;
+            if (c === '#') (y + 1 < h && isSolidChar(def.blocks[((y + 1) * d + z) * w + x]) ? groundBuried : groundTop).push([x, y, z]);
+            else plain.push([x, y, z, COLOR_BLOCKS[c]]);
           } else if (c === B.KILL) kills.push([x, y, z]);
           else if (c === B.PAD) pads.push([x, y, z]);
           else if (c in answers) answers[c].push([x, y, z]);
@@ -1062,14 +1093,28 @@ export class WorldView {
     }
     this.hillMat = new THREE.MeshStandardMaterial({ color: '#ffd24a', emissive: '#ffb300', emissiveIntensity: 0.8, roughness: 0.35, metalness: 0.3 });
     mkInstLater.push(() => mkInst(box, this.hillMat!, hills, 'block'));
-    const blockMat = new THREE.MeshStandardMaterial({ map: blockTexture(), roughness: 0.78, metalness: 0.02 });
+    const blockMat = new THREE.MeshStandardMaterial({ map: plasticTexture(), roughness: 0.42, metalness: 0.02 });
     const blocks = mkInst(box, blockMat, plain.map((p) => [p[0], p[1], p[2]]), 'block');
+    const col = new THREE.Color();
     if (blocks) {
-      const col = new THREE.Color();
       plain.forEach((p, k) => blocks.setColorAt(k, col.set(p[3])));
       blocks.instanceColor!.needsUpdate = true;
     }
-    this.killMat = new THREE.MeshStandardMaterial({ color: '#ff2a3d', emissive: '#ff1030', emissiveIntensity: 1, roughness: 0.3 });
+    // The theme's own ground: grass/stone/frosting/basalt/snow on top, earthy sides.
+    const ground = groundMaterials(this.themeId);
+    const shade = (mesh: THREE.InstancedMesh | null, cells: number[][]) => {
+      if (!mesh) return;
+      cells.forEach(([x, y, z], k) => mesh.setColorAt(k, col.setScalar(0.93 + ((x * 7 + z * 13 + y * 5) % 9) / 80)));
+      mesh.instanceColor!.needsUpdate = true;
+    };
+    shade(mkInst(box, [ground.side, ground.side, ground.top, ground.under, ground.side, ground.side], groundTop, 'block'), groundTop);
+    shade(mkInst(box, ground.under, groundBuried, 'block'), groundBuried);
+    const underside = buildUnderside(def, this.themeId, ground.under);
+    this.levelGroup.add(underside);
+    const decor = buildDecor(def, this.themeId);
+    if (decor) this.levelGroup.add(decor);
+    const hz = hazardTextures();
+    this.killMat = new THREE.MeshStandardMaterial({ map: hz.map, emissive: '#ff4a10', emissiveMap: hz.glow, emissiveIntensity: 1.6, roughness: 0.55 });
     mkInst(box, this.killMat, kills, 'kill');
     const padSide = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.5 });
     const padTop = new THREE.MeshStandardMaterial({ map: jumpPadTexture(), emissive: '#39ff88', emissiveMap: jumpPadTexture(), emissiveIntensity: 0.9 });
@@ -1213,6 +1258,8 @@ export class WorldView {
       const ang = ph + 0.6;
       if (this.game) this.sun.position.set(this.game.w / 2 + Math.cos(ang) * 30, 8 + Math.max(0, Math.cos(ph)) * 26, this.game.d / 2 + Math.sin(ang) * 20);
     }
+    this.sunDir.subVectors(this.sun.position, this.sun.target.position).normalize();
+    this.skyUniforms.sunDir.value.copy(this.sunDir);
     this.skyUniforms.top.value.copy(top);
     this.skyUniforms.bottom.value.copy(bottom);
     (this.scene.fog as THREE.Fog | null)?.color.copy(bottom);
@@ -1270,6 +1317,7 @@ export class WorldView {
       pos.needsUpdate = true;
     }
     this.weather?.update(dt, this.time, this.currentWind(), focus);
+    this.scenery?.update(this.time, this.sunDir, this.skyUniforms.bottom.value);
     this.particles.update(dt);
     this.sky.position.copy(this.camera.position);
     this.stars.position.copy(this.camera.position);
@@ -1304,6 +1352,7 @@ export class WorldView {
     this.clearGroup(this.levelGroup);
     for (const id of [...this.characters.keys()]) this.removeCharacter(id);
     this.weather?.dispose();
+    this.scenery?.dispose();
     this.scene.environment?.dispose();
     this.composer?.dispose();
     if (this.ownsRenderer) this.renderer.dispose();

@@ -245,8 +245,8 @@ export function stepBody(b: Body, rawInput: Input, level: Level, t: Tuning, dt: 
     mz /= m;
   }
   const sp = BASE.run * t.speed;
-  // Wind drifts you a little on the ground and a lot in the air.
-  const drift = b.onGround ? 0.22 : 0.45;
+  // Wind never moves you while you stand on the ground; it only nudges your jumps.
+  const drift = b.onGround ? 0 : 0.3;
   const wx = (t.windX ?? 0) * drift;
   const wz = (t.windZ ?? 0) * drift;
   if (!stunned) {

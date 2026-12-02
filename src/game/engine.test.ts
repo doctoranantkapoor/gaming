@@ -151,13 +151,24 @@ describe('3D physics', () => {
     expect(fell).toBe(true);
   });
 
-  it('wind pushes you', () => {
+  it('wind never moves you while you stand still on the ground', () => {
+    const level = lv(room());
+    const b = spawnBody(level, 0);
+    settle(b, level);
+    const x = b.x, z = b.z;
+    for (let i = 0; i < 120; i++) stepBody(b, NO_INPUT, level, { ...T1, windX: 9, windZ: 9 }, DT);
+    expect(b.x).toBeCloseTo(x, 5);
+    expect(b.z).toBeCloseTo(z, 5);
+  });
+
+  it('wind nudges your jumps', () => {
     const level = lv(room());
     const b = spawnBody(level, 0);
     settle(b, level);
     const x = b.x;
-    for (let i = 0; i < 60; i++) stepBody(b, NO_INPUT, level, { ...T1, windX: 6 }, DT);
-    expect(b.x).toBeGreaterThan(x + 0.3);
+    stepBody(b, { ...NO_INPUT, jump: true }, level, { ...T1, windX: 6 }, DT);
+    for (let i = 0; i < 20; i++) stepBody(b, { ...NO_INPUT, jump: true }, level, { ...T1, windX: 6 }, DT);
+    expect(b.x).toBeGreaterThan(x + 0.05);
   });
 });
 
