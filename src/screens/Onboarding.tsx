@@ -345,7 +345,7 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
       const ref = pendingReferral();
       if (ref && backend.claimReferral) {
         const r = await backend.claimReferral(ref).catch(() => null);
-        if (r?.ok) toast(`🎁 +50 Gems for joining with ${r.referrer ?? 'a friend'}’s invite!`);
+        if (r?.ok) toast(`🎁 +50 Gems! You and ${r.referrer ?? 'your friend'} are now friends.`);
         try {
           localStorage.removeItem('pf:ref');
         } catch {

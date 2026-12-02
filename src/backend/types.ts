@@ -70,6 +70,13 @@ export interface RealtimeChannel {
 
 export type FriendRequestResult = 'sent' | 'accepted' | 'already-friends' | 'already-sent' | 'self' | 'not-found';
 
+/** How you're connected to another player. */
+export type FriendRelation = 'friend' | 'sent' | 'incoming' | null;
+export interface PlayerMatch {
+  profile: Profile;
+  relation: FriendRelation;
+}
+
 export interface NewProfile {
   name: string;
   avatar: Avatar;
@@ -105,6 +112,8 @@ export interface Backend {
 
   getProfile(id: string): Promise<Profile | null>;
   findByFriendCode(code: string): Promise<Profile | null>;
+  /** Find players by username, name or friend code (at least 2 letters). */
+  findPlayers(query: string): Promise<PlayerMatch[]>;
   sendFriendRequest(toId: string): Promise<FriendRequestResult>;
   listFriendRequests(): Promise<{ incoming: FriendRequest[]; outgoing: FriendRequest[] }>;
   respondFriendRequest(id: string, accept: boolean): Promise<void>;
@@ -135,7 +144,7 @@ export interface Backend {
   loginCode?(): string | null;
   signInWithCode?(code: string): Promise<Profile>;
   /** Invite & earn: claim a friend's invite code right after signing up (both get Gems). */
-  claimReferral?(code: string): Promise<{ ok: boolean; referrer?: string; reason?: string }>;
+  claimReferral?(code: string): Promise<{ ok: boolean; referrer?: string; referrerId?: string; reason?: string }>;
   myReferrals?(): Promise<number>;
   /** Ask listeners to refresh (e.g. after a friend request arrives). */
   touch?(): void;

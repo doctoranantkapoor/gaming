@@ -1,6 +1,6 @@
 import type { GameDef } from '../game/types';
 import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, PLUS_PLANS, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, localDailyDeal, rollWheel, type Wallet } from '../game/shop';
-import type { Backend, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
+import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PlayerMatch, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
  * Backend that keeps everything on this device.
@@ -495,6 +495,24 @@ export class LocalBackend implements Backend {
   async findByFriendCode(code: string) {
     const c = code.trim().toUpperCase();
     return Object.values(this.profiles()).find((p) => p.friendCode === c) ?? null;
+  }
+
+  async findPlayers(query: string): Promise<PlayerMatch[]> {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const me = this.me();
+    const reqs = this.requests();
+    const relation = (id: string): FriendRelation => {
+      const between = reqs.filter((r) => (r.fromId === me.id && r.toId === id) || (r.fromId === id && r.toId === me.id));
+      if (between.some((r) => r.status === 'accepted')) return 'friend';
+      if (between.some((r) => r.status === 'pending' && r.fromId === me.id)) return 'sent';
+      if (between.some((r) => r.status === 'pending' && r.fromId === id)) return 'incoming';
+      return null;
+    };
+    return Object.values(this.profiles())
+      .filter((p) => p.id !== me.id && ((p.username ?? p.name).toLowerCase().startsWith(q) || p.name.toLowerCase().startsWith(q) || p.friendCode === q.toUpperCase()))
+      .slice(0, 8)
+      .map((p) => ({ profile: p, relation: relation(p.id) }));
   }
 
   async sendFriendRequest(toId: string): Promise<FriendRequestResult> {

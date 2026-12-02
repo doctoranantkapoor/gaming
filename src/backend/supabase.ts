@@ -1,7 +1,7 @@
 import { createClient, type RealtimeChannel as SbChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type { GameDef } from '../game/types';
 import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
-import type { Backend, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
+import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
  * Online backend: players on any device share games, friends, Gems and
@@ -401,6 +401,11 @@ export class SupabaseBackend implements Backend {
     return data ? toProfile(data) : null;
   }
 
+  async findPlayers(query: string) {
+    const rows = (await this.rpc<any[]>('find_players', { p_query: query })) ?? [];
+    return rows.map((r) => ({ profile: toProfile(r), relation: (r.relation ?? null) as FriendRelation }));
+  }
+
   async sendFriendRequest(toId: string) {
     const r = await this.rpc<FriendRequestResult>('send_friend_request', { p_to: toId });
     const me = this.currentUser()!;
@@ -519,7 +524,9 @@ export class SupabaseBackend implements Backend {
   }
 
   async claimReferral(code: string) {
-    const r = await this.rpc<{ ok: boolean; referrer?: string; reason?: string }>('claim_referral', { p_code: code });
+    const r = await this.rpc<{ ok: boolean; referrer?: string; referrerId?: string; reason?: string }>('claim_referral', { p_code: code });
+    const me = this.currentUser();
+    if (r?.ok && r.referrerId && me) this.notify(r.referrerId, 'friend', { kind: 'joined', fromId: me.id, name: me.name });
     this.emit();
     return r;
   }

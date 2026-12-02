@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { backend, nav, shareInvite, toast, useDataVersion, useOnline } from '../app';
-import type { FriendRequest, Profile } from '../backend/types';
+import type { FriendRequest, PlayerMatch, Profile } from '../backend/types';
 import { MODE_INFO } from '../game/types';
 import { AvatarIcon } from '../ui/common';
 
@@ -9,7 +9,6 @@ export default function Friends({ me }: { me: Profile }) {
   const onlineList = useOnline();
   const [friends, setFriends] = useState<Profile[]>([]);
   const [reqs, setReqs] = useState<{ incoming: (FriendRequest & { who: Profile | null })[]; outgoing: (FriendRequest & { who: Profile | null })[] }>({ incoming: [], outgoing: [] });
-  const [code, setCode] = useState('');
   useEffect(() => {
     (async () => {
       setFriends(await backend.listFriends());
@@ -19,17 +18,61 @@ export default function Friends({ me }: { me: Profile }) {
         incoming: await Promise.all(r.incoming.map((x) => withWho(x, x.fromId))),
         outgoing: await Promise.all(r.outgoing.map((x) => withWho(x, x.toId))),
       });
-    })();
+    })().catch((e) => toast(problem(e)));
   }, [v]);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<PlayerMatch[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setResults(null);
+      setSearching(false);
+      return;
+    }
+    let live = true;
+    setSearching(true);
+    const t = setTimeout(() => {
+      backend
+        .findPlayers(q)
+        .then((r) => live && setResults(r))
+        .catch((e) => {
+          if (!live) return;
+          setResults([]);
+          toast(problem(e));
+        })
+        .finally(() => live && setSearching(false));
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [query, v]);
 
-  const add = async () => {
-    const p = await backend.findByFriendCode(code);
-    if (!p) return toast('No player with that friend code.');
-    const r = await backend.sendFriendRequest(p.id);
-    toast(
-      { sent: `Request sent to ${p.name}`, accepted: `You and ${p.name} are friends!`, 'already-friends': 'Already friends', 'already-sent': 'Request already sent', self: "That's your own code 🙂", 'not-found': 'Player not found' }[r],
-    );
-    setCode('');
+  const add = async (p: Profile) => {
+    try {
+      const r = await backend.sendFriendRequest(p.id);
+      toast(
+        {
+          sent: `✅ Friend request sent to ${p.name}. You’ll be friends when they accept.`,
+          accepted: `🎉 You and ${p.name} are now friends!`,
+          'already-friends': `You and ${p.name} are already friends`,
+          'already-sent': `You already sent ${p.name} a request`,
+          self: "That's you 🙂",
+          'not-found': 'Player not found',
+        }[r],
+      );
+    } catch (e) {
+      toast(problem(e));
+    }
+  };
+  const respond = async (id: string, name: string, accept: boolean) => {
+    try {
+      await backend.respondFriendRequest(id, accept);
+      toast(accept ? `🎉 You and ${name} are now friends!` : 'Request declined');
+    } catch (e) {
+      toast(problem(e));
+    }
   };
   const status = (id: string) => onlineList.find((o) => o.userId === id);
 
@@ -38,22 +81,48 @@ export default function Friends({ me }: { me: Profile }) {
       <h1>Friends</h1>
       <InviteCard code={me.friendCode} />
       <div className="panel">
-        <p>
-          Your friend code: <b className="code big">{me.friendCode}</b>
+        <h2>Add a friend</h2>
+        <input
+          className="friend-search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Type their username or friend code"
+          aria-label="Search players by username or friend code"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="search"
+        />
+        {searching && <p className="muted small">Searching…</p>}
+        {results && results.length > 0 && (
+          <ul className="player-list">
+            {results.map(({ profile: p, relation }) => (
+              <li key={p.id}>
+                <AvatarIcon avatar={p.avatar} size={36} />
+                <span className="name">
+                  {p.name}
+                  <span className="muted small">Code {p.friendCode}</span>
+                </span>
+                {relation === 'friend' ? (
+                  <span className="tag friend">Friends ✓</span>
+                ) : relation === 'sent' ? (
+                  <span className="muted small">Request sent</span>
+                ) : (
+                  <button className="btn small primary" onClick={() => void add(p)}>
+                    {relation === 'incoming' ? 'Accept' : '+ Add friend'}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {results && results.length === 0 && !searching && (
+          <p className="muted small">No player called “{query.trim()}”. Check the spelling, or send them your invite link above.</p>
+        )}
+        <p className="muted small">
+          Your username: <b>{me.name}</b> · Your friend code: <b className="code">{me.friendCode}</b>. You can also add people you meet in a server with
+          the “+ Friend” button.
         </p>
-        <form
-          className="inline-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void add();
-          }}
-        >
-          <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Friend's code" maxLength={6} aria-label="Friend code" />
-          <button className="btn primary" disabled={code.trim().length < 6}>
-            Add friend
-          </button>
-        </form>
-        <p className="muted small">You can also add people you meet in a server with the “+ Friend” button.</p>
       </div>
       {reqs.incoming.length > 0 && (
         <div className="panel">
@@ -63,10 +132,10 @@ export default function Friends({ me }: { me: Profile }) {
               <li key={r.id}>
                 {r.who && <AvatarIcon avatar={r.who.avatar} size={36} />}
                 <span className="name">{r.who?.name ?? 'Someone'}</span>
-                <button className="btn small primary" onClick={() => backend.respondFriendRequest(r.id, true)}>
+                <button className="btn small primary" onClick={() => void respond(r.id, r.who?.name ?? 'them', true)}>
                   Accept
                 </button>
-                <button className="btn small" onClick={() => backend.respondFriendRequest(r.id, false)}>
+                <button className="btn small" onClick={() => void respond(r.id, r.who?.name ?? 'them', false)}>
                   Decline
                 </button>
               </li>
@@ -76,7 +145,7 @@ export default function Friends({ me }: { me: Profile }) {
       )}
       <div className="panel">
         <h2>Your friends ({friends.length})</h2>
-        {friends.length === 0 && <p className="muted">No friends yet. Share your code or add people from a server!</p>}
+        {friends.length === 0 && <p className="muted">No friends yet. Search for someone above, or send your invite link. When they sign up with it you become friends automatically.</p>}
         <ul className="player-list">
           {friends.map((f) => {
             const s = status(f.id);
@@ -123,4 +192,12 @@ export function InviteCard({ code }: { code: string }) {
       </button>
     </section>
   );
+}
+
+/** A short, friendly explanation of what went wrong. */
+function problem(e: unknown): string {
+  const m = String((e as Error)?.message ?? e).toLowerCase();
+  if (m.includes('signed in') || m.includes('session') || m.includes('not_signed') || m.includes('invalid')) return 'Please log out and log in again, then try once more.';
+  if (m.includes('fetch') || m.includes('network') || m.includes('failed')) return 'No internet connection. Check it and try again.';
+  return 'Something went wrong. Please try again.';
 }

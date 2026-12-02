@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { backend, dismissToast, nav, online, toast, useMe, useRoute, useToasts, useWallet } from './app';
+import { backend, dismissToast, nav, online, toast, useDataVersion, useMe, useRoute, useToasts, useWallet } from './app';
 import { isPlus } from './game/shop';
 import type { Profile } from './backend/types';
 import { sfx } from './game/sfx';
@@ -39,7 +39,14 @@ export default function App() {
     inbox.on('friend', (p: { kind: string; name: string }) => {
       sfx.pop();
       backend.touch?.();
-      toast(p.kind === 'request' ? `${p.name} sent you a friend request` : `${p.name} accepted your friend request 🎉`, p.kind === 'request' ? { label: 'View', run: () => nav('/friends') } : undefined);
+      toast(
+        p.kind === 'request'
+          ? `${p.name} sent you a friend request`
+          : p.kind === 'joined'
+            ? `🎁 ${p.name} joined with your invite! You’re now friends and both got 50 Gems`
+            : `${p.name} accepted your friend request 🎉`,
+        p.kind === 'request' || p.kind === 'joined' ? { label: 'View', run: () => nav('/friends') } : undefined,
+      );
     });
     void inbox.subscribe();
     return () => {
@@ -125,6 +132,35 @@ const NAV = [
   { id: 'me', label: 'Me', icon: '😎' },
 ];
 
+/** How many friend requests are waiting for you (shown as a red badge on Friends). */
+function useIncomingRequests() {
+  const v = useDataVersion();
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const check = () =>
+      backend
+        .listFriendRequests()
+        .then((r) => live && setN(r.incoming.length))
+        .catch(() => {});
+    void check();
+    // Also check every so often, in case a live notification was missed.
+    const t = setInterval(check, 15000);
+    addEventListener('focus', check);
+    return () => {
+      live = false;
+      clearInterval(t);
+      removeEventListener('focus', check);
+    };
+  }, [v]);
+  return n;
+}
+
+function NavBadge({ id }: { id: string }) {
+  const n = useIncomingRequests();
+  return id === 'friends' && n > 0 ? <span className="nav-badge">{n}</span> : null;
+}
+
 function TopBar({ me, page }: { me: Profile; page: string }) {
   const [installEvt, setInstallEvt] = useState<any>(null);
   useEffect(() => {
@@ -144,6 +180,7 @@ function TopBar({ me, page }: { me: Profile; page: string }) {
         {NAV.map((n) => (
           <button key={n.id} className={page === n.id || (!page && !n.id) ? 'on' : ''} onClick={() => nav(n.id === 'studio' ? '/studio/new' : `/${n.id}`)}>
             {n.icon} {n.label}
+            <NavBadge id={n.id} />
           </button>
         ))}
       </nav>
@@ -171,6 +208,7 @@ function BottomNav({ page }: { page: string }) {
         <button key={n.id} className={page === n.id || (!page && !n.id) ? 'on' : ''} onClick={() => nav(n.id === 'studio' ? '/studio/new' : `/${n.id}`)}>
           <span>{n.icon}</span>
           {n.label}
+          <NavBadge id={n.id} />
         </button>
       ))}
     </nav>

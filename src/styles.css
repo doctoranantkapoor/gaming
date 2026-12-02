@@ -2879,3 +2879,32 @@ select {
 .pay-note a {
   color: var(--accent2);
 }
+
+/* Friend search + request badge */
+.friend-search {
+  width: 100%;
+  font-size: 17px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  margin: 4px 0 8px;
+}
+.top-nav button,
+.bottom-nav button {
+  position: relative;
+}
+.nav-badge {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bad);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--bg);
+}
