@@ -16,6 +16,7 @@ export default function Room({ code, me }: { code: string; me: Profile }) {
       channel: backend.channel(`room:${code}`),
       game: pending?.game ?? null,
       isPublic: pending?.isPublic ?? true,
+      bots: 3,
       onHostStart: (g) => void backend.recordPlay(g.id),
       onRoomInfo: (info) => online.setRoom(info),
     });
@@ -64,7 +65,10 @@ function Results({ client }: { client: RoomClient }) {
             <li key={r.pid} className={r.pid === client.pid ? 'me' : ''}>
               <span className="place">{podium[r.rank - 1] ?? `#${r.rank}`}</span>
               <AvatarIcon avatar={r.avatar} size={34} />
-              <span className="name">{r.name}</span>
+              <span className="name">
+                {r.name}
+                {r.pid.startsWith('bot-') && <span className="bot-tag">CPU</span>}
+              </span>
               <span className="value">{r.value}</span>
             </li>
           ))}
@@ -177,6 +181,10 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
                 <label className="toggle">
                   <input type="checkbox" checked={snap.isPublic} onChange={(e) => client.setPublic(e.target.checked)} />
                   Public server
+                </label>
+                <label className="toggle" title="Computer players join when there are fewer than 4 of you">
+                  <input type="checkbox" checked={snap.bots > 0} onChange={(e) => client.setBots(e.target.checked ? 3 : 0)} />
+                  🤖 Computer players
                 </label>
               </>
             ) : (

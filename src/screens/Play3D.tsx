@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { lavaHeight, onHill, padUnder, punchHits, spawnAt, spawnBody, stepBody, knockback, touching, type Body } from '../game/engine';
+import { lavaHeight, onHill, padUnder, punchHits, safeSpot, spawnAt, spawnBody, stepBody, knockback, touching, type Body } from '../game/engine';
 import { feel, getSettings, tilt } from '../game/fx';
 import { InputState, toWorld } from '../game/input';
 import { setHeartbeatHandler, sfx, startMusic, stopMusic, thunder } from '../game/sfx';
@@ -127,6 +127,15 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
         return;
       }
       body = respawnCell ? spawnAt(level, respawnCell) : spawnBody(level, client.round!.spawnOf[myPid] ?? 0);
+      // Never respawn under rising lava: pop up on the nearest dry ground instead.
+      const r = client.round!;
+      if (r.game.rules?.lava) {
+        const ly = lavaHeight(level, Math.max(0, Date.now() - r.startLocal - r.countdownMs) / r.durationMs);
+        if (body.y < ly + 0.3) {
+          const spot = safeSpot(level, ly + 0.6, body);
+          if (spot) body = spawnAt(level, spot);
+        }
+      }
       cam.yaw = body.yaw;
     };
 
@@ -427,6 +436,9 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
           client.sendPos(body);
         }
       }
+
+      // Computer players (only the host runs them).
+      client.stepBots(dt, body && now > deadUntil ? body : null, world.currentWind());
 
       // Characters.
       client.updateRemotes(dt);

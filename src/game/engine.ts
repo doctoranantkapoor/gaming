@@ -362,6 +362,30 @@ export function onHill(level: Level, b: Body): boolean {
   return b.onGround && underFeet(level, b).includes(B.HILL);
 }
 
+/**
+ * The place to stand nearest to `near` with feet at or above `minY`.
+ * Used to respawn players above rising lava instead of back under it.
+ */
+export function safeSpot(level: Level, minY: number, near: { x: number; z: number }): { x: number; y: number; z: number } | null {
+  let best: { x: number; y: number; z: number } | null = null;
+  let bestScore = Infinity;
+  for (let y = Math.max(1, Math.ceil(minY)); y < level.h - 1; y++)
+    for (let z = 0; z < level.d; z++)
+      for (let x = 0; x < level.w; x++) {
+        if (isSolid(level, x, y, z) || isSolid(level, x, y + 1, z)) continue;
+        const below = blockAt(level, x, y - 1, z);
+        if (!isSolidChar(below) || below === B.KILL || below === B.PAD) continue;
+        if (blockAt(level, x, y, z) === B.KILL || blockAt(level, x, y + 1, z) === B.KILL) continue;
+        // Close by, but not right at the lava's edge.
+        const score = Math.hypot(x + 0.5 - near.x, z + 0.5 - near.z) + (y - minY < 1.5 ? 6 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          best = { x, y, z };
+        }
+      }
+  return best;
+}
+
 /** Rising lava: its surface height at a point in the round (fraction 0..1 of the round). */
 export function lavaHeight(level: Level, fraction: number): number {
   const f = Math.max(0, Math.min(1, (fraction - 0.08) / 0.85));

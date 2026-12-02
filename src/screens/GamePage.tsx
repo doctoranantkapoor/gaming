@@ -7,7 +7,7 @@ import { Gem } from '../ui/Gem';
 import { OfflineChannel } from '../net/offline';
 import { publicRooms } from '../net/online';
 import { RoomClient } from '../net/room';
-import { Thumb } from '../ui/common';
+import { AvatarIcon, Thumb } from '../ui/common';
 import Play3D from './Play3D';
 
 export default function GamePage({ id, me }: { id: string; me: Profile }) {
@@ -150,23 +150,41 @@ export function Practice({ id, me }: { id: string; me: Profile }) {
   return <SoloRun game={game} me={me} onExit={() => nav(`/game/${id}`)} />;
 }
 
-export function SoloRun({ game, me, onExit, exitLabel }: { game: GameDef; me: Profile; onExit: () => void; exitLabel?: string }) {
-  const client = useMemo(() => new RoomClient({ code: 'SOLO', me, channel: new OfflineChannel(), game }), [game, me]);
+export function SoloRun({ game, me, onExit, exitLabel, bots = 3 }: { game: GameDef; me: Profile; onExit: () => void; exitLabel?: string; bots?: number }) {
+  const client = useMemo(() => new RoomClient({ code: 'SOLO', me, channel: new OfflineChannel(), game, bots }), [game, me, bots]);
   useEffect(() => {
     void client.start().then(() => client.startRound());
     return () => client.destroy();
   }, [client]);
   const snap = useSyncExternalStore(client.subscribe, client.getSnapshot);
   if (snap.status === 'results' && snap.results) {
-    const r = snap.results[0];
+    const results = snap.results;
+    const mine = results.find((r) => r.pid === client.pid);
+    const podium = ['🥇', '🥈', '🥉'];
+    const title = !mine ? 'Done!' : results.length === 1 ? mine.value : mine.rank === 1 ? '🏆 You won!' : `You came #${mine.rank}`;
     return (
       <div className="results">
         <div className="results-card">
           <div className="results-kicker">Practice · {game.title}</div>
-          <h1>{r?.value ?? 'Done!'}</h1>
+          <h1>{title}</h1>
+          {results.length > 1 && (
+            <ol className="results-list">
+              {results.map((r) => (
+                <li key={r.pid} className={r.pid === client.pid ? 'me' : ''}>
+                  <span className="place">{podium[r.rank - 1] ?? `#${r.rank}`}</span>
+                  <AvatarIcon avatar={r.avatar} size={34} />
+                  <span className="name">
+                    {r.name}
+                    {r.pid !== client.pid && r.pid.startsWith('bot-') && <span className="bot-tag">CPU</span>}
+                  </span>
+                  <span className="value">{r.value}</span>
+                </li>
+              ))}
+            </ol>
+          )}
           <div className="btn-row">
             <button className="btn primary big" onClick={() => client.startRound()}>
-              ↻ Try again
+              ↻ Play again
             </button>
             <button className="btn" onClick={onExit}>
               {exitLabel ?? 'Back'}

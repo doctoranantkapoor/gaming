@@ -8,14 +8,14 @@ import { B, PAD_LETTERS, isSolidChar, type GameDef } from './types';
  * speed, jump pads). Slightly cautious: it may warn about a very tricky jump.
  */
 
-function standable(level: Level, x: number, y: number, z: number): boolean {
+export function standable(level: Level, x: number, y: number, z: number): boolean {
   if (y < 1 || x < 0 || z < 0 || x >= level.w || z >= level.d || y >= level.h) return false;
   if (isSolid(level, x, y, z) || isSolid(level, x, y + 1, z)) return false;
   const below = blockAt(level, x, y - 1, z);
   return isSolidChar(below) && below !== B.KILL;
 }
 
-interface Reach {
+export interface Reach {
   sameLevel: number; // max horizontal distance between cell centres, same height
   upOne: number; // one block higher
   downBase: number;
@@ -23,7 +23,7 @@ interface Reach {
   padDist: number;
 }
 
-function reachFor(def: Pick<GameDef, 'speed' | 'jump' | 'gravity'>): Reach {
+export function reachFor(def: Pick<GameDef, 'speed' | 'jump' | 'gravity'>): Reach {
   const g = BASE.gravity * def.gravity;
   const v = Math.sqrt(2 * g * BASE.jumpHeight * def.jump);
   const run = BASE.run * def.speed;
@@ -44,7 +44,7 @@ function reachFor(def: Pick<GameDef, 'speed' | 'jump' | 'gravity'>): Reach {
   };
 }
 
-function pathClear(level: Level, x: number, z: number, tx: number, tz: number, heights: number[]): boolean {
+export function pathClear(level: Level, x: number, z: number, tx: number, tz: number, heights: number[]): boolean {
   const steps = Math.ceil(Math.hypot(tx - x, tz - z) * 4);
   for (let i = 1; i < steps; i++) {
     const t = i / steps;

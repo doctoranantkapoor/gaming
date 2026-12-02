@@ -118,3 +118,40 @@ describe('computeResults', () => {
     expect(computeResults(r, 0).map((x) => x.rank)).toEqual([1, 1, 3]);
   });
 });
+
+describe('RoomClient with computer players', () => {
+  it('fills a solo round with bots who play by the same referee rules', async () => {
+    const { OfflineChannel } = await import('./offline');
+    const a = await device('Solo', `solo-${Math.random()}`);
+    const solo = new RoomClient({ code: 'SOLO', me: a.me, channel: new OfflineChannel(), game: coinGame, countdownMs: 50, bots: 3 });
+    rooms.push(solo);
+    await solo.start();
+    solo.startRound();
+    const r = solo.getSnapshot().round!;
+    expect(r.participants).toHaveLength(4);
+    expect(r.participants.filter((p) => p.startsWith('bot-'))).toHaveLength(3);
+    expect(Object.values(r.roster).map((e) => e.name).every(Boolean)).toBe(true);
+    await new Promise((res) => setTimeout(res, 80)); // countdown
+    // Run the bots for a while, like the game loop does each frame.
+    const end = Date.now() + 2500;
+    while (Date.now() < end) {
+      solo.stepBots(1 / 30, null, { x: 0, z: 0 });
+      await new Promise((res) => setTimeout(res, 5));
+    }
+    const round = solo.getSnapshot().round!;
+    const botCoins = Object.entries(round.coins).filter(([pid]) => pid.startsWith('bot-')).reduce((n, [, c]) => n + c, 0);
+    expect(botCoins).toBeGreaterThan(0);
+    expect([...solo.remotes.keys()].filter((p) => p.startsWith('bot-'))).toHaveLength(3);
+  });
+
+  it('can be switched off, and never adds bots to a full room', async () => {
+    const { OfflineChannel } = await import('./offline');
+    const a = await device('Solo2', `solo-${Math.random()}`);
+    const solo = new RoomClient({ code: 'SOLO', me: a.me, channel: new OfflineChannel(), game: coinGame, countdownMs: 50, bots: 3 });
+    rooms.push(solo);
+    await solo.start();
+    solo.setBots(0);
+    solo.startRound();
+    expect(solo.getSnapshot().round!.participants).toHaveLength(1);
+  });
+});

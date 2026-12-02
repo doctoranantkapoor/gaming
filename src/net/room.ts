@@ -1,6 +1,8 @@
 import type { Avatar } from '../game/avatar';
-import { buildLevel, type Level } from '../game/engine';
-import { MAX_STORY_BEATS, PAD_LETTERS, STORY_BEAT_MS, type GameDef, type GameMode } from '../game/types';
+import { buildLevel, knockback, lavaHeight, onHill, padUnder, punchHits, touching, type Level, type StepEvent } from '../game/engine';
+import { Bot, isBot, makeBotProfiles, type BotView, type Target } from '../game/bots';
+import { NavGraph } from '../game/nav';
+import { MAX_STORY_BEATS, PAD_LETTERS, STORY_BEAT_MS, cellCoords, type GameDef, type GameMode } from '../game/types';
 import type { PresenceEntry, Profile, RealtimeChannel } from '../backend/types';
 import { uid } from '../backend/local';
 
@@ -145,6 +147,8 @@ export interface RoomSnapshot {
   round: Round | null;
   results: ResultRow[] | null;
   hasState: boolean;
+  /** How many computer players the host adds when the room is small. */
+  bots: number;
   v: number;
 }
 
@@ -242,7 +246,12 @@ export interface RoomOptions {
   onRoomInfo?: (info: RoomInfo | null) => void;
   /** Override the 3-2-1 countdown (tests, quick practice). */
   countdownMs?: number;
+  /** Fill the round with computer players up to this many opponents (the host runs them). */
+  bots?: number;
 }
+
+const BOT_STEP = 1 / 60;
+const BOT_POS_HZ = 10;
 
 export class RoomClient {
   readonly pid = uid(8);
@@ -275,6 +284,10 @@ export class RoomClient {
   private v = 0;
   private destroyed = false;
   private lastInfoJson = '';
+  private bots = new Map<string, Bot>();
+  private nav: NavGraph | null = null;
+  private botAcc = 0;
+  private botPosSent = 0;
 
   constructor(private opts: RoomOptions) {
     this.code = opts.code;
@@ -294,6 +307,7 @@ export class RoomClient {
     on('state', (p) => this.onState(p));
     on('chat', (m: ChatMsg) => this.pushChat(m));
     on('pos', (p) => this.onPos(p));
+    on('bots', (list) => Array.isArray(list) && list.forEach((p) => isBot(String(p?.pid)) && this.onPos(p)));
     on('req', (p) => this.isHost() && this.handleReq(p.pid, p.kind, p.data));
     on('start', (p) => this.applyStart(deserialize(p.round, Date.now())));
     on('coin', (p) => this.applyCoin(p.idx, p.pid));
@@ -317,6 +331,7 @@ export class RoomClient {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.bots.clear();
     if (this.timer) clearInterval(this.timer);
     this.offs.forEach((off) => off());
     this.ch.leave();
@@ -368,6 +383,7 @@ export class RoomClient {
       round: this.round,
       results: this.results,
       hasState: this.hasState,
+      bots: this.opts.bots ?? 0,
       v: this.v,
     };
   }
@@ -590,8 +606,15 @@ export class RoomClient {
     this.status = 'lobby';
     this.round = null;
     this.results = null;
+    this.clearBots();
     this.update();
     this.broadcastState();
+  }
+
+  /** Host setting: fill small rounds with up to this many computer players (0 = off). */
+  setBots(n: number) {
+    this.opts.bots = Math.max(0, Math.min(7, n));
+    this.update();
   }
 
   setPublic(isPublic: boolean) {
@@ -610,12 +633,16 @@ export class RoomClient {
     const now = Date.now();
     const storyMs = this.opts.countdownMs !== undefined ? 0 : Math.min(game.story?.length ?? 0, MAX_STORY_BEATS) * STORY_BEAT_MS;
     const countdown = (this.opts.countdownMs ?? COUNTDOWN_MS) + storyMs;
-    const participants = players.map((p) => p.pid);
+    const botProfiles = makeBotProfiles(Math.max(0, Math.min(7, (this.opts.bots ?? 0) - (players.length - 1))));
+    const participants = [...players.map((p) => p.pid), ...botProfiles.map((b) => b.pid)];
     const round: Round = {
       id: uid(8),
       game,
       participants,
-      roster: Object.fromEntries(players.map((p) => [p.pid, { userId: p.userId, name: p.name, avatar: p.avatar, plus: !!p.plus }])),
+      roster: Object.fromEntries([
+        ...players.map((p) => [p.pid, { userId: p.userId, name: p.name, avatar: p.avatar, plus: !!p.plus }] as const),
+        ...botProfiles.map((b) => [b.pid, { userId: b.pid, name: b.name, avatar: b.avatar }] as const),
+      ]),
       spawnOf: Object.fromEntries(participants.map((pid, i) => [pid, spawnOrder.length ? spawnOrder[i % spawnOrder.length] : 0])),
       countdownMs: countdown,
       storyMs,
@@ -642,11 +669,18 @@ export class RoomClient {
     this.lastHitBy = {};
     this.bcast('start', { round: serialize(round, now) });
     this.applyStart(round);
+    if (botProfiles.length && this.level) {
+      const level = this.level;
+      this.nav = new NavGraph(game, level);
+      for (const b of botProfiles) this.bots.set(b.pid, new Bot(b.pid, 0.55 + Math.random() * 0.4, level, round.spawnOf[b.pid] ?? 0));
+      this.writeBotRemotes();
+    }
     this.opts.onHostStart?.(game);
   }
 
   backToLobby() {
     if (!this.isHost()) return;
+    this.clearBots();
     this.status = 'lobby';
     this.round = null;
     this.results = null;
@@ -750,6 +784,136 @@ export class RoomClient {
     this.applyLife(pid, lives);
   }
 
+  /* ---------------- computer players (host only) ---------------- */
+
+  private clearBots() {
+    this.bots.clear();
+    this.nav = null;
+    this.botAcc = 0;
+    for (const pid of [...this.remotes.keys()]) if (isBot(pid)) this.remotes.delete(pid);
+  }
+
+  /**
+   * Move the computer players. The host calls this every frame with its own player's
+   * position (or null while it has none) and the current wind.
+   */
+  stepBots(dt: number, me: { x: number; y: number; z: number } | null, wind: { x: number; z: number }) {
+    const r = this.round, level = this.level, nav = this.nav;
+    if (!this.bots.size || !r || !level || !nav || !this.snap.isHost) return;
+    const now = performance.now();
+    const elapsed = Date.now() - r.startLocal - r.countdownMs;
+    if (this.status === 'playing' && elapsed >= 0) {
+      const g = r.game;
+      const tuning = { speed: g.speed, jump: g.jump, gravity: g.gravity, windX: wind.x, windZ: wind.z };
+      const lavaY = g.rules?.lava ? lavaHeight(level, elapsed / r.durationMs) : null;
+      const coinsLeft = g.mode === 'coins' ? level.coins.filter((i) => r.coinsTaken[i] === undefined) : [];
+      this.botAcc = Math.min(this.botAcc + dt, 0.1);
+      while (this.botAcc >= BOT_STEP) {
+        this.botAcc -= BOT_STEP;
+        for (const bot of this.bots.values()) {
+          if (bot.out || now < bot.deadUntil || r.out.includes(bot.pid)) continue;
+          const others = this.targetsFor(bot.pid, me);
+          const view: BotView = { game: g, level, nav, now, itPid: r.itPid, coinsLeft, qPhase: r.qPhase, qIndex: r.qIndex, lavaY, others };
+          this.botEvents(bot, bot.step(view, tuning, BOT_STEP), others, elapsed, lavaY);
+          if (this.round !== r || this.status !== 'playing') return;
+        }
+      }
+      for (const bot of this.bots.values()) {
+        if (bot.out || now < bot.deadUntil) continue;
+        const b = bot.body;
+        if (lavaY !== null && b.y < lavaY - 0.2) {
+          this.handleReq(bot.pid, 'died', {});
+          bot.respawn(level, r.spawnOf[bot.pid] ?? 0, lavaY);
+        }
+        if (g.mode === 'hill' && onHill(level, b) && now - bot.lastHill > 500) {
+          bot.lastHill = now;
+          this.handleReq(bot.pid, 'hilltick', {});
+        }
+        if (g.mode === 'quiz' && r.qPhase === 'ask' && now - bot.lastAnswer > 400) {
+          bot.lastAnswer = now;
+          this.handleReq(bot.pid, 'answer', { letter: padUnder(level, b) });
+        }
+        if (g.mode === 'tag' && r.itPid === bot.pid && now > bot.frozenUntil) {
+          const hit = this.targetsFor(bot.pid, me).find((t) => touching(b, t));
+          if (hit) this.handleReq(bot.pid, 'tag', { to: hit.pid });
+        }
+        if (this.round !== r || this.status !== 'playing') return;
+      }
+    }
+    this.writeBotRemotes();
+    // Everyone else sees the bots too: one small message carries all of them.
+    if (this.snap.players.length > 1 && now - this.botPosSent > 1000 / BOT_POS_HZ) {
+      this.botPosSent = now;
+      const f = (n: number) => Math.round(n * 1000) / 1000;
+      const list = [...this.bots.values()]
+        .filter((bot) => !bot.out)
+        .map(({ pid, body: b }) => ({ pid, x: f(b.x), y: f(b.y), z: f(b.z), vx: f(b.vx), vy: f(b.vy), vz: f(b.vz), yaw: f(b.yaw), a: b.attackTime > 0 ? 1 : 0, s: b.stun > 0 ? 1 : 0 }));
+      if (list.length) this.bcast('bots', list);
+    }
+  }
+
+  /** Everyone a computer player can see: you, other real players and the other bots. */
+  private targetsFor(pid: string, me: { x: number; y: number; z: number } | null): Target[] {
+    const r = this.round!;
+    const list: Target[] = [];
+    const alive = (p: string) => r.participants.includes(p) && !r.out.includes(p) && !(r.game.mode === 'race' && r.finished.some((f) => f.pid === p));
+    if (me && alive(this.pid)) list.push({ pid: this.pid, x: me.x, y: me.y, z: me.z });
+    for (const [p, rem] of this.remotes) if (p !== pid && !isBot(p) && alive(p)) list.push({ pid: p, x: rem.dx, y: rem.dy, z: rem.dz });
+    const now = performance.now();
+    for (const [p, bot] of this.bots) if (p !== pid && !bot.out && now >= bot.deadUntil && alive(p)) list.push({ pid: p, x: bot.body.x, y: bot.body.y, z: bot.body.z });
+    return list;
+  }
+
+  private botEvents(bot: Bot, events: StepEvent[], others: Target[], elapsed: number, lavaY: number | null) {
+    const r = this.round!;
+    const level = this.level!;
+    const g = r.game;
+    const pvp = g.mode === 'battle' || !!g.rules?.pvp;
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'coin':
+          if (r.coinsTaken[ev.idx] === undefined) this.handleReq(bot.pid, 'coin', { idx: ev.idx });
+          break;
+        case 'checkpoint': {
+          const [x, y, z] = cellCoords(g, ev.idx);
+          bot.respawnCell = { x, y, z };
+          break;
+        }
+        case 'kill':
+        case 'fell':
+          if (g.mode === 'battle' || g.rules?.lives || g.rules?.pvp) this.handleReq(bot.pid, 'died', {});
+          bot.respawn(level, r.spawnOf[bot.pid] ?? 0, lavaY);
+          break;
+        case 'flag':
+          if (g.mode === 'race' && !bot.finished) {
+            bot.finished = true;
+            this.handleReq(bot.pid, 'finish', { ms: elapsed });
+          }
+          break;
+        case 'attack':
+          if (pvp)
+            for (const t of others)
+              if (punchHits(bot.body, t)) this.handleReq(bot.pid, 'hit', { to: t.pid, dx: t.x - bot.body.x, dz: t.z - bot.body.z });
+          break;
+      }
+    }
+  }
+
+  /** Show the computer players where everyone draws remote players. */
+  private writeBotRemotes() {
+    const now = performance.now();
+    for (const bot of this.bots.values()) {
+      if (bot.out) continue;
+      const b = bot.body;
+      let rem = this.remotes.get(bot.pid);
+      if (!rem) {
+        rem = { pid: bot.pid, x: b.x, y: b.y, z: b.z, vx: 0, vy: 0, vz: 0, yaw: b.yaw, attack: false, stun: false, glow: false, at: now, dx: b.x, dy: b.y, dz: b.z, dyaw: b.yaw };
+        this.remotes.set(bot.pid, rem);
+      }
+      Object.assign(rem, { x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, yaw: b.yaw, attack: b.attackTime > 0, stun: b.stun > 0, at: now, dx: b.x, dy: b.y, dz: b.z });
+    }
+  }
+
   /* ---------------- referee clock ---------------- */
 
   private tick() {
@@ -788,16 +952,20 @@ export class RoomClient {
       return;
     }
     if (t >= r.durationMs) return this.endRound();
-    const present = new Set(players.map((p) => p.pid));
+    const present = new Set([...players.map((p) => p.pid), ...this.bots.keys()]);
     const active = r.participants.filter((p) => present.has(p));
-    if (mode === 'race' && active.length && active.every((p) => r.finished.some((f) => f.pid === p))) return this.endRound();
+    const humans = active.filter((p) => !isBot(p));
+    // A race ends once every real player is home (computer players don't hold it up).
+    if (mode === 'race' && humans.length && humans.every((p) => r.finished.some((f) => f.pid === p))) return this.endRound();
     if (mode === 'coins' && this.level && this.level.coins.length && this.level.coins.every((i) => r.coinsTaken[i] !== undefined))
       return this.endRound();
     const target = r.game.rules?.coinTarget ?? 0;
     if (mode === 'coins' && target > 0 && Object.values(r.coins).some((n) => n >= target)) return this.endRound();
     const alive = active.filter((p) => !r.out.includes(p));
     if (r.game.rules?.lives && (alive.length === 0 || (mode === 'survival' && r.participants.length > 1 && alive.length <= 1))) return this.endRound();
-    if (active.length === 0) this.endRound();
+    // Only computer players left standing: no need to watch them finish.
+    if (r.game.rules?.lives && this.bots.size && humans.every((p) => r.out.includes(p))) return this.endRound();
+    if (humans.length === 0) this.endRound();
   }
 
   private quizTick(r: Round, now: number, t: number) {
@@ -843,6 +1011,7 @@ export class RoomClient {
   /* ---------------- applying referee decisions (everyone) ---------------- */
 
   private applyStart(round: Round) {
+    this.clearBots();
     this.round = round;
     this.level = buildLevel(round.game);
     this.coinSet = new Set(this.level.coins);
@@ -879,6 +1048,8 @@ export class RoomClient {
     r.itPid = to;
     r.itSinceLocal = now;
     r.lastTagLocal = now;
+    const bot = this.bots.get(to);
+    if (bot) bot.frozenUntil = performance.now() + 1200;
     this.update();
     this.emitGame({ type: 'tag', from, to });
   }
@@ -887,6 +1058,8 @@ export class RoomClient {
     const r = this.round;
     if (!r) return;
     r.hp = { ...r.hp, [to]: hp };
+    const bot = this.bots.get(to);
+    if (bot) knockback(bot.body, dx, dz, hp <= 0 ? 1.6 : 1);
     this.update();
     this.emitGame({ type: 'hit', from, to, dx, dz, hp });
   }
@@ -896,6 +1069,8 @@ export class RoomClient {
     if (!r) return;
     r.scores = scores;
     r.hp = { ...r.hp, [pid]: MAX_HP };
+    const bot = this.bots.get(pid);
+    if (bot) bot.deadUntil = performance.now() + 1400;
     this.update();
     this.emitGame({ type: 'ko', pid, by });
   }
@@ -905,6 +1080,11 @@ export class RoomClient {
     if (!r || r.out.includes(pid)) return;
     r.lives = { ...r.lives, [pid]: lives };
     if (lives <= 0) r.out = [...r.out, pid];
+    const bot = this.bots.get(pid);
+    if (bot && lives <= 0) {
+      bot.out = true;
+      this.remotes.delete(pid);
+    }
     this.update();
     this.emitGame({ type: 'life', pid, lives, out: lives <= 0 });
   }
