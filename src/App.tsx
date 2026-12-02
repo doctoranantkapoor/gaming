@@ -19,6 +19,11 @@ export default function App() {
   const me = useMe();
   const route = useRoute();
   const toasts = useToasts();
+  // Stay on the sign-up screens until they finish (e.g. the recovery-code step), even once logged in.
+  const [onboarding, setOnboarding] = useState(!me);
+  useEffect(() => {
+    if (!me) setOnboarding(true);
+  }, [me]);
 
   // Online presence + personal inbox (invites, friend requests).
   useEffect(() => {
@@ -41,7 +46,15 @@ export default function App() {
     };
   }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!me) return <Onboarding onDone={() => nav(route.join('/') ? `/${route.join('/')}` : '/')} />;
+  if (!me || onboarding)
+    return (
+      <Onboarding
+        onDone={() => {
+          setOnboarding(false);
+          nav(route.join('/') ? `/${route.join('/')}` : '/');
+        }}
+      />
+    );
 
   const [page, arg] = route;
   const fullscreen = page === 'room' || page === 'practice' || page === 'studio';

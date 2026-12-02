@@ -9,12 +9,12 @@ import { validateGame } from '../game/engine';
 import { reachabilityWarnings } from '../game/solver';
 import { getSettings } from '../game/fx';
 import {
-  ANSWER_COLORS, COLOR_BLOCKS, defaultRules, MAX_STORY_BEATS, MODE_INFO, MOOD_INFO, PAD_LETTERS, THEMES, WEATHER_INFO, WORLD_D, WORLD_H, WORLD_W,
+  ANSWER_COLORS, CATEGORIES, COLOR_BLOCKS, categoryOf, defaultRules, MAX_STORY_BEATS, MODE_INFO, MOOD_INFO, PAD_LETTERS, THEMES, WEATHER_INFO, WORLD_D, WORLD_H, WORLD_W,
   cellCoords, type GameDef, type GameMode, type Mood, type ThemeId, type Weather,
 } from '../game/types';
 import { WorldView } from '../three/world';
 import { SoloRun } from './GamePage';
-import { EXAMPLE_PROMPTS, generateGame } from '../game/generator';
+import { CATEGORY_PROMPTS, EXAMPLE_PROMPTS, generateGame } from '../game/generator';
 import { PERK_INFO, type PassPerk } from '../game/shop';
 
 const PALETTE: { c: string; name: string; color: string }[] = [
@@ -86,22 +86,66 @@ export default function Studio({ id, me }: { id: string; me: Profile }) {
       else setDef(g);
     });
   }, [id, me.id]);
+  const [fresh, setFresh] = useState(false);
   if (missing) return <div className="page center"><p>You can only edit your own games.</p></div>;
-  if (!def) return id === 'new' ? <TypePicker me={me} onPick={setDef} /> : <div className="page center"><div className="spinner" /></div>;
-  return <Editor initial={def} />;
+  if (!def)
+    return id === 'new' ? (
+      <TypePicker
+        me={me}
+        onPick={(g, generated) => {
+          setFresh(generated);
+          setDef(g);
+        }}
+      />
+    ) : (
+      <div className="page center">
+        <div className="spinner" />
+      </div>
+    );
+  return <Editor initial={def} fresh={fresh} />;
 }
 
-function TypePicker({ me, onPick }: { me: Profile; onPick: (g: GameDef) => void }) {
+/** Speech-to-text with the browser's built-in recogniser (Chrome, Edge, Safari). */
+function useVoice(onText: (t: string) => void) {
+  const [listening, setListening] = useState(false);
+  const recRef = useRef<any>(null);
+  const supported = typeof window !== 'undefined' && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  const toggle = () => {
+    if (!supported) return toast('Voice typing isn’t available in this browser — try Chrome or Edge.');
+    if (listening) {
+      recRef.current?.stop();
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const rec = new SR();
+    rec.lang = navigator.language || 'en-US';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.onresult = (e: any) => onText(Array.from(e.results as ArrayLike<any>).map((r: any) => r[0].transcript).join(' '));
+    rec.onerror = (e: any) => toast(e.error === 'not-allowed' ? 'Allow the microphone to speak your idea.' : 'Couldn’t hear you — try again.');
+    rec.onend = () => setListening(false);
+    recRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
+  return { listening, toggle, supported };
+}
+
+function TypePicker({ me, onPick }: { me: Profile; onPick: (g: GameDef, generated: boolean) => void }) {
   const [story, setStory] = useState(false);
   const [idea, setIdea] = useState('');
+  const preferred = useMemo<GameMode | 'auto'>(() => (me.interests[0] ? (CATEGORIES.find((c) => c.id === me.interests[0])?.mode ?? 'auto') : 'auto'), [me.interests]);
+  const [type, setType] = useState<GameMode | 'auto'>(preferred);
+  const voice = useVoice(setIdea);
   const [mine, setMine] = useState<GameDef[]>([]);
   useEffect(() => {
     void backend.listMyGames().then(setMine);
   }, []);
   const make = (text: string) => {
     if (!text.trim()) return;
-    onPick(generateGame(text, me));
-    toast('✨ Your game is ready — change anything you like!');
+    const g = generateGame(text, me, Date.now(), type === 'auto' ? undefined : type);
+    // The chosen type always wins when one is picked.
+    onPick(type === 'auto' || g.mode === type ? g : { ...g, mode: type, rules: defaultRules(type) }, true);
   };
   return (
     <div className="page studio-start">
@@ -114,20 +158,36 @@ function TypePicker({ me, onPick }: { me: Profile; onPick: (g: GameDef) => void 
             make(idea);
           }}
         >
-          <textarea
-            value={idea}
-            maxLength={200}
-            onChange={(e) => setIdea(e.target.value)}
-            placeholder="e.g. A scary maze where you collect 10 gems before the lava rises"
-            aria-label="Describe your game"
-          />
+          <div className="describe-input">
+            <textarea
+              value={idea}
+              maxLength={200}
+              onChange={(e) => setIdea(e.target.value)}
+              placeholder={voice.listening ? 'Listening… say your game idea' : 'Type or say your idea, e.g. a ninja fight on a volcano with lava rising'}
+              aria-label="Describe your game"
+            />
+            <button type="button" className={`mic ${voice.listening ? 'on' : ''}`} onClick={voice.toggle} aria-label={voice.listening ? 'Stop listening' : 'Speak your idea'} title="Speak your idea">
+              {voice.listening ? '■' : '🎤'}
+            </button>
+          </div>
           <button className="btn primary big" disabled={!idea.trim()}>
             ✨ Make my game
           </button>
         </form>
+        <div className="type-row" role="radiogroup" aria-label="Game type">
+          <span className="muted small">Type:</span>
+          <button type="button" className={`chip pick ${type === 'auto' ? 'on' : ''}`} onClick={() => setType('auto')}>
+            ✨ From my words
+          </button>
+          {(Object.keys(MODE_INFO) as GameMode[]).map((m) => (
+            <button type="button" key={m} className={`chip pick ${type === m ? 'on' : ''}`} onClick={() => setType(m)}>
+              {MODE_INFO[m].icon} {MODE_INFO[m].name}
+            </button>
+          ))}
+        </div>
         <div className="chips">
-          {EXAMPLE_PROMPTS.map((p) => (
-            <button key={p} className="chip idea" onClick={() => make(p)}>
+          {(type !== 'auto' ? CATEGORY_PROMPTS[categoryOf(type)] : EXAMPLE_PROMPTS).map((p) => (
+            <button key={p} className="chip idea" onClick={() => setIdea(p)}>
               {p}
             </button>
           ))}
@@ -137,7 +197,7 @@ function TypePicker({ me, onPick }: { me: Profile; onPick: (g: GameDef) => void 
       <h2>…or start from a game type</h2>
       <div className="interest-grid">
         {(Object.keys(MODE_INFO) as GameMode[]).map((m) => (
-          <button key={m} className="interest" onClick={() => onPick(newGame(me, m, story))}>
+          <button key={m} className="interest" onClick={() => onPick(newGame(me, m, story), false)}>
             <span className="cat-icon">{MODE_INFO[m].icon}</span>
             <b>{MODE_INFO[m].name}</b>
             <span className="muted small">{MODE_INFO[m].blurb}</span>
@@ -171,8 +231,9 @@ function TypePicker({ me, onPick }: { me: Profile; onPick: (g: GameDef) => void 
 
 type Tab = 'build' | 'game' | 'story' | 'quiz' | 'world' | 'passes';
 
-function Editor({ initial }: { initial: GameDef }) {
+function Editor({ initial, fresh = false }: { initial: GameDef; fresh?: boolean }) {
   const [def, setDef] = useState<GameDef>(initial);
+  const [ready, setReady] = useState(fresh);
   const [tool, setTool] = useState<'build' | 'erase'>('build');
   const [brush, setBrush] = useState('#');
   const [tab, setTab] = useState<Tab>('build');
@@ -341,6 +402,53 @@ function Editor({ initial }: { initial: GameDef }) {
     toast(publish ? '🎉 Published! Everyone can play it now.' : 'Saved');
     if (location.hash.endsWith('/new')) history.replaceState(null, '', `#/studio/${saved.id}`);
   };
+
+  if (ready)
+    return (
+      <div className="page center">
+        <div className="ob-card ready-card">
+          <span className="ready-icon">{MODE_INFO[def.mode].icon}</span>
+          <h1>“{def.title}” is ready!</h1>
+          <p className="muted">
+            {MODE_INFO[def.mode].name} · {MOOD_INFO[def.mood].name}
+            {def.weather !== 'clear' ? ` · ${WEATHER_INFO[def.weather].name}` : ''}
+          </p>
+          <div className="btn-col">
+            <button
+              className="btn primary big"
+              onClick={() => {
+                setReady(false);
+                setTesting(true);
+              }}
+            >
+              ▶ Play it now
+            </button>
+            <button
+              className="btn big"
+              onClick={async () => {
+                setReady(false);
+                await save(true);
+              }}
+            >
+              🌍 Publish for everyone
+            </button>
+            <button
+              className="btn big"
+              onClick={async () => {
+                setReady(false);
+                await save(false);
+                toast('🔒 Saved privately — only you can see it.');
+              }}
+            >
+              🔒 Keep it private
+            </button>
+            <button className="btn ghost" onClick={() => setReady(false)}>
+              ✏️ Edit it first
+            </button>
+          </div>
+        </div>
+      </div>
+    );
 
   if (testing) return <SoloRun game={{ ...def, title: def.title || 'Test' }} me={me} onExit={() => setTesting(false)} exitLabel="Back to Studio" />;
 

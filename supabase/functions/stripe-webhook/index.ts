@@ -27,6 +27,8 @@ Deno.serve(async (req) => {
     const s = event.data.object;
     if (s.payment_status === 'paid' && s.metadata?.user_id && s.metadata?.pack_id) {
       await sql`select app_private.credit_purchase(${s.metadata.user_id}::uuid, ${s.metadata.pack_id}, ${s.id}, ${s.amount_total ?? 0}, ${s.currency ?? 'usd'})`;
+    } else if (s.payment_status === 'paid' && s.metadata?.user_id && s.metadata?.item_id) {
+      await sql`select app_private.credit_item(${s.metadata.user_id}::uuid, ${s.metadata.item_id}, ${s.id}, ${s.amount_total ?? 0}, ${s.currency ?? 'usd'})`;
     }
   }
   return new Response(JSON.stringify({ received: true }), { headers: { 'Content-Type': 'application/json' } });

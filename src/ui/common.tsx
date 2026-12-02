@@ -53,6 +53,7 @@ export function GameCard({ game, liked, live }: { game: GameDef & { plays?: numb
           {m.icon} {m.name}
         </span>
         {live ? <span className="live-chip">● {live} playing</span> : null}
+        {game.id.startsWith('mfy-') && <span className="mfy-chip">✨ Made for you</span>}
       </div>
       <div className="game-card-body">
         <div className="game-title">{game.title}</div>

@@ -1,6 +1,6 @@
-// Starts a Stripe Checkout for a PlayForge gem pack or bundle.
-// Needs the STRIPE_SECRET_KEY secret (Supabase dashboard → Edge Functions → Secrets).
-// Optional ALLOWED_ORIGINS: comma-separated sites allowed to start a payment.
+// Starts a Cashfree payment for a PlayForge gem pack, bundle or single avatar item.
+// Secrets (Supabase dashboard → Edge Functions → Secrets):
+//   CASHFREE_APP_ID, CASHFREE_SECRET_KEY, CASHFREE_ENV = "production" (or "sandbox" for testing)
 import postgres from 'npm:postgres@3.4.5';
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2 });
@@ -15,62 +15,77 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
-  const stripeKey = Deno.env.get('STRIPE_SECRET_KEY');
-  if (!stripeKey) return json({ error: 'payments_not_configured' }, 503);
+  const appId = Deno.env.get('CASHFREE_APP_ID');
+  const secret = Deno.env.get('CASHFREE_SECRET_KEY');
+  if (!appId || !secret) return json({ error: 'payments_not_configured' }, 503);
+  const mode = Deno.env.get('CASHFREE_ENV') === 'production' ? 'production' : 'sandbox';
+  const api = mode === 'production' ? 'https://api.cashfree.com' : 'https://sandbox.cashfree.com';
 
-  let input: { userId?: string; secret?: string; packId?: string; guardianEmail?: string; returnUrl?: string };
+  let input: { userId?: string; secret?: string; packId?: string; itemId?: string; phone?: string; email?: string; returnUrl?: string };
   try {
     input = await req.json();
   } catch {
     return json({ error: 'bad_request' }, 400);
   }
-  const { userId, secret, packId, guardianEmail, returnUrl } = input;
-  if (!userId || !UUID.test(userId) || typeof secret !== 'string' || typeof packId !== 'string') return json({ error: 'bad_request' }, 400);
-  if (typeof guardianEmail !== 'string' || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(guardianEmail)) return json({ error: 'guardian_email_required' }, 400);
+  const { userId, packId, itemId, phone, email, returnUrl } = input;
+  if (!userId || !UUID.test(userId) || typeof input.secret !== 'string' || (typeof packId !== 'string' && typeof itemId !== 'string')) return json({ error: 'bad_request' }, 400);
+  const digits = String(phone ?? '').replace(/\D/g, '').slice(-10);
+  if (!/^[6-9]\d{9}$/.test(digits)) return json({ error: 'bad_phone' }, 400);
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'bad_email' }, 400);
   let site: URL;
   try {
     site = new URL(String(returnUrl));
   } catch {
     return json({ error: 'bad_return_url' }, 400);
   }
-  const allowed = (Deno.env.get('ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (site.protocol !== 'https:' && site.hostname !== 'localhost') return json({ error: 'bad_return_url' }, 400);
-  if (allowed.length && !allowed.includes(site.origin)) return json({ error: 'bad_return_url' }, 400);
 
   try {
-    await sql`select app_private.check_player(${userId}::uuid, ${secret})`;
+    await sql`select app_private.check_player(${userId}::uuid, ${input.secret})`;
   } catch {
     return json({ error: 'not_signed_in' }, 401);
   }
-  const [{ ok }] = await sql`select app_private.can_buy_pack(${userId}::uuid, ${packId}) as ok`;
-  if (!ok) return json({ error: 'not_available' }, 400);
-  const [pack] = await sql`select id, name, gems, amount_cents, currency from public.gem_packs where id = ${packId}`;
 
-  const base = `${site.origin}${site.pathname}`;
-  const form = new URLSearchParams({
-    mode: 'payment',
-    'line_items[0][quantity]': '1',
-    'line_items[0][price_data][currency]': pack.currency,
-    'line_items[0][price_data][unit_amount]': String(pack.amount_cents),
-    'line_items[0][price_data][product_data][name]': `PlayForge ${pack.name ?? pack.gems + ' Gems'}`,
-    'line_items[0][price_data][product_data][description]': `${pack.gems} Gems for your PlayForge account`,
-    customer_email: guardianEmail,
-    success_url: `${base}?paid=1#/shop`,
-    cancel_url: `${base}?cancelled=1#/shop`,
-    'metadata[user_id]': userId,
-    'metadata[pack_id]': packId,
-    'payment_intent_data[metadata][user_id]': userId,
-    'payment_intent_data[metadata][pack_id]': packId,
-  });
-  const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${stripeKey}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form,
-  });
-  const session = await res.json();
-  if (!res.ok || !session.url) {
-    console.error('stripe error', session?.error?.message);
-    return json({ error: 'stripe_error' }, 502);
+  let name: string;
+  let amount: number;
+  if (typeof itemId === 'string') {
+    const [{ ok }] = await sql`select app_private.can_buy_item(${userId}::uuid, ${itemId}) as ok`;
+    if (!ok) return json({ error: 'not_available' }, 400);
+    const [item] = await sql`select name, price_inr from public.shop_items where id = ${itemId}`;
+    name = item.name;
+    amount = item.price_inr;
+  } else {
+    const [{ ok }] = await sql`select app_private.can_buy_pack(${userId}::uuid, ${packId}) as ok`;
+    if (!ok) return json({ error: 'not_available' }, 400);
+    const [pack] = await sql`select name, gems, price_inr from public.gem_packs where id = ${packId}`;
+    name = pack.name ?? `${pack.gems} Gems`;
+    amount = pack.price_inr;
   }
-  return json({ url: session.url });
+  if (!amount) return json({ error: 'not_available' }, 400);
+
+  const orderId = `pf_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
+  await sql`insert into app_private.payment_orders (order_id, user_id, pack_id, item_id, amount_inr)
+            values (${orderId}, ${userId}::uuid, ${itemId ? null : packId}, ${itemId ?? null}, ${amount})`;
+  const base = `${site.origin}${site.pathname}`;
+  const res = await fetch(`${api}/pg/orders`, {
+    method: 'POST',
+    headers: { 'x-client-id': appId, 'x-client-secret': secret, 'x-api-version': '2023-08-01', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      order_id: orderId,
+      order_amount: amount,
+      order_currency: 'INR',
+      order_note: `PlayForge ${name}`,
+      customer_details: { customer_id: userId.replace(/-/g, ''), customer_phone: digits, ...(email ? { customer_email: email } : {}) },
+      order_meta: {
+        return_url: `${base}?order_id={order_id}#/shop`,
+        notify_url: `${Deno.env.get('SUPABASE_URL')}/functions/v1/cashfree-webhook`,
+      },
+    }),
+  });
+  const order = await res.json();
+  if (!res.ok || !order.payment_session_id) {
+    console.error('cashfree error', order?.message);
+    return json({ error: 'gateway_error' }, 502);
+  }
+  return json({ paymentSessionId: order.payment_session_id, orderId, mode });
 });

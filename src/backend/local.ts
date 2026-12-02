@@ -211,7 +211,14 @@ function safeStorage(get: () => Storage): KV {
   }
 }
 
+async function hashPassword(password: string, salt: string): Promise<string> {
+  const data = new TextEncoder().encode(`${salt}:${password}`);
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 const K = {
+  accounts: 'pf:accounts',
   profiles: 'pf:profiles',
   games: 'pf:games',
   requests: 'pf:friendRequests',
@@ -292,7 +299,10 @@ export class LocalBackend implements Backend {
   currentUser(): Profile | null {
     const all = this.profiles();
     const id = this.session.getItem(K.me) ?? this.store.getItem(K.last);
-    return (id && all[id]) || null;
+    const p = (id && all[id]) || null;
+    if (!p) return null;
+    const acc = this.accountsStore()[p.id];
+    return acc ? { ...p, username: acc.username, gender: acc.gender, under13: this.under13(acc.birthDate) } : p;
   }
 
   savedProfiles(): Profile[] {
@@ -303,6 +313,62 @@ export class LocalBackend implements Backend {
     this.session.setItem(K.me, id);
     this.store.setItem(K.last, id);
     this.emit();
+  }
+
+  private accountsStore(): Record<string, { username: string; email?: string; salt: string; hash: string; recovery: string; birthDate: string; gender: 'boy' | 'girl' }> {
+    return this.read(K.accounts, {} as Record<string, { username: string; email?: string; salt: string; hash: string; recovery: string; birthDate: string; gender: 'boy' | 'girl' }>);
+  }
+
+  private under13(birth: string) {
+    const d = new Date(birth);
+    const cut = new Date();
+    cut.setFullYear(cut.getFullYear() - 13);
+    return d > cut;
+  }
+
+  async usernameAvailable(username: string) {
+    const u = username.trim().toLowerCase();
+    return /^[a-z0-9_]{3,20}$/.test(u) && !Object.values(this.accountsStore()).some((a) => a.username.toLowerCase() === u);
+  }
+
+  async createAccount(a: import('./types').NewAccount) {
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(a.username)) throw new Error('bad_username');
+    if (!(await this.usernameAvailable(a.username))) throw new Error('username_taken');
+    if (a.password.length < 8) throw new Error('weak_password');
+    const profile = await this.createProfile({ name: a.username, avatar: { ...a.avatar, figure: a.gender, back: 'none', tool: 'none' }, interests: a.interests });
+    const salt = uid(16);
+    const recovery = `${shortCode(4)}-${shortCode(4)}-${shortCode(4)}`;
+    const all = this.accountsStore();
+    all[profile.id] = { username: a.username, email: a.email, salt, hash: await hashPassword(a.password, salt), recovery: await hashPassword(recovery, salt), birthDate: a.birthDate, gender: a.gender };
+    this.write(K.accounts, all);
+    return { profile: { ...profile, username: a.username, gender: a.gender, under13: this.under13(a.birthDate) }, recoveryCode: recovery };
+  }
+
+  async login(login: string, password: string) {
+    const l = login.trim().toLowerCase();
+    for (const [id, acc] of Object.entries(this.accountsStore())) {
+      if (acc.username.toLowerCase() !== l && acc.email?.toLowerCase() !== l) continue;
+      if ((await hashPassword(password, acc.salt)) !== acc.hash) break;
+      return this.switchProfile(id);
+    }
+    throw new Error('wrong_login');
+  }
+
+  async resetPassword(username: string, recoveryCode: string, newPassword: string) {
+    const all = this.accountsStore();
+    const entry = Object.entries(all).find(([, a]) => a.username.toLowerCase() === username.trim().toLowerCase());
+    if (!entry || (await hashPassword(recoveryCode.trim().toUpperCase(), entry[1].salt)) !== entry[1].recovery) throw new Error('wrong_recovery');
+    if (newPassword.length < 8) throw new Error('weak_password');
+    entry[1].hash = await hashPassword(newPassword, entry[1].salt);
+    this.write(K.accounts, all);
+    return this.switchProfile(entry[0]);
+  }
+
+  async accountInfo() {
+    const me = this.currentUser();
+    const acc = me ? this.accountsStore()[me.id] : undefined;
+    if (!acc) return { hasAccount: false };
+    return { hasAccount: true, email: acc.email ?? null, gender: acc.gender, birthYear: new Date(acc.birthDate).getFullYear(), under13: this.under13(acc.birthDate) };
   }
 
   async createProfile(p: NewProfile): Promise<Profile> {

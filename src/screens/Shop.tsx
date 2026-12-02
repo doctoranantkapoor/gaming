@@ -3,9 +3,110 @@ import { backend, toast, useWallet } from '../app';
 import type { Profile } from '../backend/types';
 import { feel } from '../game/fx';
 import { sfx } from '../game/sfx';
-import { HATS, type HatId } from '../game/avatar';
-import { DAILY_GEMS, MAX_ROUNDS_REWARDED, ROUND_GEMS, SHOP_ITEMS, WHEEL, formatPrice, type DailyDeal, type GemPack } from '../game/shop';
+import { BACKS, FIGURES, TOOLS, type Avatar } from '../game/avatar';
+import { lazy, Suspense } from 'react';
+import { DAILY_GEMS, MAX_ROUNDS_REWARDED, ROUND_GEMS, SHOP_ITEMS, WHEEL, formatINR, formatPrice, itemPriceInr, type DailyDeal, type GemPack, type ItemKind } from '../game/shop';
+
+const AvatarPreview3D = lazy(() => import('../ui/AvatarPreview3D'));
+
+
+function itemOn(avatar: Avatar, id: string): Avatar {
+  const [kind, v] = id.split(':');
+  if (kind === 'figure') return { ...avatar, style: 'human', figure: v as Avatar['figure'] };
+  if (kind === 'back') return { ...avatar, back: v as Avatar['back'] };
+  if (kind === 'tool') return { ...avatar, tool: v as Avatar['tool'] };
+  return { ...avatar, hat: v as Avatar['hat'] };
+}
+
+const KIND_TABS: { kind: ItemKind; label: string }[] = [
+  { kind: 'figure', label: '🧍 Figures' },
+  { kind: 'back', label: '🪽 Wings & back' },
+  { kind: 'tool', label: '🗡️ Tools' },
+  { kind: 'hat', label: '👑 Hats' },
+];
+
+function itemIcon(id: string) {
+  const [kind, v] = id.split(':');
+  const list = kind === 'figure' ? FIGURES : kind === 'back' ? BACKS : kind === 'tool' ? TOOLS : null;
+  return list?.find((x) => x.id === v)?.icon ?? null;
+}
+
+function Catalog({ me, owned, gems, deal, onBuyGems, onBuyMoney }: {
+  me: Profile;
+  owned: Set<string>;
+  gems: number;
+  deal: DailyDeal | null;
+  onBuyGems: (id: string, label: string) => void;
+  onBuyMoney: (id: string) => void;
+}) {
+  const [kind, setKind] = useState<ItemKind>('figure');
+  const items = SHOP_ITEMS.filter((i) => i.kind === kind && i.price > 0);
+  const [sel, setSel] = useState<string>(items[0]?.id ?? '');
+  useEffect(() => {
+    setSel(SHOP_ITEMS.find((i) => i.kind === kind && i.price > 0)?.id ?? '');
+  }, [kind]);
+  const item = SHOP_ITEMS.find((i) => i.id === sel);
+  const price = item ? (deal?.itemId === item.id ? deal.dealPrice : item.price) : 0;
+  const preview = item ? itemOn(me.avatar, item.id) : me.avatar;
+  return (
+    <section className="row catalog">
+      <div className="row-head">
+        <h2>Avatar shop</h2>
+        <div className="seg-tabs" role="tablist">
+          {KIND_TABS.map((t) => (
+            <button key={t.kind} role="tab" aria-selected={kind === t.kind} className={kind === t.kind ? 'on' : ''} onClick={() => setKind(t.kind)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="catalog-body">
+        <div className="tryon panel">
+          <Suspense fallback={<AvatarIcon avatar={preview} size={200} />}>
+            <AvatarPreview3D avatar={preview} name={me.name} size={230} />
+          </Suspense>
+          {item && (
+            <div className="tryon-info">
+              <b>{item.name}</b>
+              {owned.has(item.id) ? (
+                <span className="owned-tag">Owned ✓ — wear it from your profile</span>
+              ) : (
+                <div className="buy-row">
+                  <button className="btn primary" disabled={gems < price} onClick={() => onBuyGems(item.id, item.name)} title={gems < price ? 'Not enough Gems' : ''}>
+                    Buy for <Gem n={price} />
+                  </button>
+                  <span className="muted small">or</span>
+                  <button className="btn" onClick={() => onBuyMoney(item.id)}>
+                    {formatINR(itemPriceInr(item.price))}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="item-grid">
+          {items.map((it) => {
+            const isDeal = deal?.itemId === it.id;
+            const icon = itemIcon(it.id);
+            return (
+              <button key={it.id} className={`item-card ${owned.has(it.id) ? 'owned' : ''} ${sel === it.id ? 'sel' : ''}`} onClick={() => setSel(it.id)}>
+                <div className="item-art">
+                  <AvatarIcon avatar={itemOn(me.avatar, it.id)} size={84} />
+                  {icon && <span className="item-emoji">{icon}</span>}
+                  {isDeal && <span className="deal-tag">-30%</span>}
+                </div>
+                <b>{it.name}</b>
+                {owned.has(it.id) ? <span className="owned-tag">Owned ✓</span> : <Gem n={isDeal ? deal!.dealPrice : it.price} />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
 import { AvatarIcon, Modal } from '../ui/common';
+import { InviteCard } from './Friends';
 
 export { Gem } from '../ui/Gem';
 import { Gem } from '../ui/Gem';
@@ -25,19 +126,25 @@ export default function Shop({ me }: { me: Profile }) {
   const [deal, setDeal] = useState<DailyDeal | null>(null);
   const [packs, setPacks] = useState<GemPack[]>([]);
   const [buying, setBuying] = useState<GemPack | null>(null);
+  const [buyingItem, setBuyingItem] = useState<string | null>(null);
   const [showOdds, setShowOdds] = useState(false);
 
   useEffect(() => {
     void backend.dailyDeal().then(setDeal).catch(() => {});
     void backend.gemPacks().then(setPacks).catch(() => {});
     const q = new URLSearchParams(location.search);
-    if (q.get('paid')) {
-      toast('💎 Payment received — your Gems are on the way!');
-      setTimeout(refresh, 2500);
+    const orderId = q.get('order_id');
+    if (orderId && backend.confirmPayment) {
       history.replaceState(null, '', location.pathname + location.hash);
-    } else if (q.get('cancelled')) {
-      toast('Payment cancelled — nothing was charged.');
-      history.replaceState(null, '', location.pathname + location.hash);
+      void backend.confirmPayment(orderId).then((status) => {
+        if (status === 'paid') {
+          sfx.win();
+          feel.win();
+          toast('🎉 Payment successful — enjoy your purchase!');
+        } else if (status === 'active' || status === 'pending') toast('Payment is still processing — it will appear soon.');
+        else toast('Payment wasn’t completed — nothing was charged.');
+        refresh();
+      });
     }
   }, [refresh]);
 
@@ -62,7 +169,6 @@ export default function Shop({ me }: { me: Profile }) {
   };
 
   const owned = new Set(wallet?.owned ?? []);
-  const items = SHOP_ITEMS.filter((i) => i.price > 0);
 
   return (
     <div className="page shop">
@@ -103,36 +209,12 @@ export default function Shop({ me }: { me: Profile }) {
         </div>
       </div>
 
-      <section className="row">
-        <h2>Avatar items</h2>
-        <div className="item-grid">
-          {items.map((it) => {
-            const hat = it.id.replace('hat:', '') as HatId;
-            const isDeal = deal?.itemId === it.id;
-            const price = isDeal ? deal!.dealPrice : it.price;
-            return (
-              <div key={it.id} className={`item-card ${owned.has(it.id) ? 'owned' : ''}`}>
-                <div className="item-art">
-                  <AvatarIcon avatar={{ ...me.avatar, hat }} size={96} />
-                  {isDeal && <span className="deal-tag">-30%</span>}
-                </div>
-                <b>{HATS.find((h) => h.id === hat)?.name ?? it.name}</b>
-                {owned.has(it.id) ? (
-                  <span className="owned-tag">Owned ✓</span>
-                ) : (
-                  <button className="btn small primary" disabled={(wallet?.gems ?? 0) < price} onClick={() => buyItem(it.id, it.name)}>
-                    <Gem n={price} />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      <Catalog me={me} owned={owned} gems={wallet?.gems ?? 0} deal={deal} onBuyGems={buyItem} onBuyMoney={(id) => setBuyingItem(id)} />
 
+      <InviteCard code={me.friendCode} />
       <section className="row">
         <h2>Get more Gems</h2>
-        <p className="muted small">Gem packs cost real money. A parent or guardian must approve every purchase.</p>
+        <p className="muted small">Pay with UPI, cards or netbanking — Gems arrive instantly.</p>
         <div className="pack-grid">
           {packs.map((p, i) => {
             const bought = wallet?.boughtPacks?.includes(p.id) && p.once_per_player;
@@ -151,7 +233,8 @@ export default function Shop({ me }: { me: Profile }) {
         </div>
       </section>
 
-      {buying && <GrownUpCheckout pack={buying} onClose={() => setBuying(null)} />}
+      {buying && <PayModal pack={buying} onClose={() => setBuying(null)} />}
+      {buyingItem && <PayModal itemId={buyingItem} onClose={() => setBuyingItem(null)} />}
       {showOdds && (
         <Modal title="Daily Spin odds" onClose={() => setShowOdds(false)}>
           <p className="muted small">One free spin every day. Spins can’t be bought. The server picks the prize with these exact chances:</p>
@@ -172,7 +255,6 @@ export default function Shop({ me }: { me: Profile }) {
 
 function DealCard({ deal, owned, onBuy, gems }: { deal: DailyDeal; owned: boolean; onBuy: () => void; gems: number }) {
   const left = useCountdown(deal.endsAt);
-  const hat = deal.itemId.replace('hat:', '') as HatId;
   const me = backend.currentUser();
   return (
     <section className="panel deal">
@@ -181,7 +263,7 @@ function DealCard({ deal, owned, onBuy, gems }: { deal: DailyDeal; owned: boolea
         <span className="muted small">ends in {left}</span>
       </div>
       <div className="deal-body">
-        {me && <AvatarIcon avatar={{ ...me.avatar, hat }} size={84} />}
+        {me && <AvatarIcon avatar={itemOn(me.avatar, deal.itemId)} size={84} />}
         <div>
           <b>{deal.name}</b>
           <div>
@@ -208,9 +290,9 @@ function SpinWheel({ canSpin, onDone }: { canSpin: boolean; onDone: () => void }
   const [spinning, setSpinning] = useState(false);
   const [prize, setPrize] = useState<number | null>(null);
   const wheelRef = useRef<SVGGElement>(null);
-  // Slices are drawn by their real odds (tiny prizes get a small minimum so they stay visible).
+  // Slices follow the odds, but rare big prizes get a bigger minimum so you can see them. Exact odds are under "See odds".
   const slices = useMemo(() => {
-    const min = 3;
+    const min = 16;
     const raw = WHEEL.map((w) => Math.max(min, (w.odds / 100) * 360));
     const k = 360 / raw.reduce((a, b) => a + b, 0);
     let start = 0;
@@ -318,68 +400,85 @@ function SpinWheel({ canSpin, onDone }: { canSpin: boolean; onDone: () => void }
   );
 }
 
-function GrownUpCheckout({ pack, onClose }: { pack: GemPack; onClose: () => void }) {
-  const [a] = useState(() => 11 + Math.floor(Math.random() * 8));
-  const [b] = useState(() => 6 + Math.floor(Math.random() * 7));
-  const [answer, setAnswer] = useState('');
+function PayModal({ pack, itemId, onClose }: { pack?: GemPack; itemId?: string; onClose: () => void }) {
+  const item = itemId ? SHOP_ITEMS.find((i) => i.id === itemId) : undefined;
+  const label = pack ? pack.name ?? `${pack.gems} Gems` : item?.name ?? '';
+  const rupees = pack ? pack.price_inr ?? 0 : itemPriceInr(item?.price ?? 0);
+  const [phone, setPhone] = useState(() => {
+    try {
+      return localStorage.getItem('pf:payPhone') ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [email, setEmail] = useState('');
-  const [adult, setAdult] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const ok = Number(answer) === a * b && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && adult;
+  const digits = phone.replace(/\D/g, '').slice(-10);
+  const ok = /^[6-9]\d{9}$/.test(digits) && (!email || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email));
 
-  const go = async () => {
-    if (!backend.checkout) {
-      setError('Buying Gems needs the online version of PlayForge.');
-      return;
-    }
+  const pay = async () => {
+    if (!backend.checkout) return setError('Buying needs the online version of PlayForge.');
     setBusy(true);
     setError('');
     try {
-      const url = await backend.checkout(pack.id, email.trim());
-      location.href = url;
+      localStorage.setItem('pf:payPhone', digits);
+    } catch {
+      /* ignore */
+    }
+    try {
+      await backend.checkout(pack ? { packId: pack.id } : { itemId }, { phone: digits, email: email.trim() || undefined });
     } catch (e) {
       const code = (e as Error).message;
       setError(
         code === 'payments_not_configured'
-          ? 'Gem purchases aren’t switched on yet — check back soon!'
+          ? 'Payments aren’t switched on yet — check back soon!'
           : code === 'not_available'
-            ? 'This pack has already been bought on this account.'
-            : 'Couldn’t start the payment. Please try again.',
+            ? pack
+              ? 'This pack has already been bought on this account.'
+              : 'You already own this item.'
+            : code === 'bad_phone'
+              ? 'Enter a 10-digit mobile number.'
+              : 'Couldn’t open the payment page. Please try again.',
       );
       setBusy(false);
     }
   };
 
   return (
-    <Modal title="Ask a grown-up 👨‍👩‍👧" onClose={onClose}>
-      <div className="checkout">
+    <Modal title="Checkout" onClose={onClose}>
+      <form
+        className="checkout"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok && !busy) void pay();
+        }}
+      >
         <div className="checkout-pack">
-          <Gem n={pack.gems} big />
-          <span>
-            {pack.name} · <b>{formatPrice(pack)}</b>
+          {pack ? <Gem n={pack.gems} big /> : <span className="fig-emoji big">{itemIcon(itemId!) ?? '🛍️'}</span>}
+          <span className="checkout-what">
+            <b>{label}</b>
+            {pack?.items?.length ? <span className="muted small">+ {pack.items.map((x) => SHOP_ITEMS.find((s) => s.id === x)?.name ?? x).join(' + ')}</span> : null}
           </span>
+          <b className="checkout-price">{formatINR(rupees)}</b>
         </div>
-        <p className="muted small">This costs real money. A parent or guardian needs to finish this purchase on the secure payment page.</p>
         <label className="field">
-          <span>
-            Grown-up check: what is {a} × {b}?
-          </span>
-          <input inputMode="numeric" value={answer} onChange={(e) => setAnswer(e.target.value.replace(/\D/g, ''))} aria-label="Answer" />
+          <span>Mobile number</span>
+          <div className="phone">
+            <span>+91</span>
+            <input inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^\d ]/g, '').slice(0, 12))} placeholder="98765 43210" />
+          </div>
         </label>
         <label className="field">
-          <span>Parent or guardian email (for the receipt)</span>
+          <span>Email for the receipt (optional)</span>
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
         </label>
-        <label className="toggle">
-          <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />I am a parent or guardian, aged 18 or over
-        </label>
         {error && <p className="form-error">{error}</p>}
-        <button className="btn primary big" disabled={!ok || busy} onClick={go}>
-          {busy ? 'Opening secure payment…' : `Continue to payment · ${formatPrice(pack)}`}
+        <button className="btn primary big pay-btn" disabled={!ok || busy}>
+          {busy ? 'Opening secure payment…' : `Pay ${formatINR(rupees)}`}
         </button>
-        <p className="muted small">Payments are handled by Stripe. PlayForge never sees card details. Gems are for this game only and can’t be exchanged for money.</p>
-      </div>
+        <p className="muted small pay-note">🔒 Secure payment by Cashfree · UPI, cards, netbanking & wallets. Gems can only be used in PlayForge.</p>
+      </form>
     </Modal>
   );
 }

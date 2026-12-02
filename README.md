@@ -24,3 +24,12 @@ npm run dev
 - `src/three/` – three.js renderer: lighting, bloom, shadows, characters, particles, weather.
 - `src/net/room.ts` – multiplayer rooms: each player simulates themselves; one player (the host) referees coins, tags, punches, quiz answers and results, and hands over automatically if they leave.
 - `src/backend/` – data and realtime. The current `LocalBackend` stores data on the device and syncs tabs/windows with BroadcastChannel. Playing across different devices needs an online backend (e.g. Supabase) implementing the same `Backend` interface.
+
+## Accounts, Gems and payments
+
+- **Accounts:** username + password (bcrypt), birthday, required gender (sets the free starting figure), optional email. No email verification; a recovery code resets a forgotten password.
+- **Gems:** stored on the server. Free sources are small on purpose (daily reward, 1 Gem per round, free daily spin with published odds, max 500). Gems buy figures, wings, tools, hats, and game passes (creators earn 70% in Gems).
+- **Real money (Cashfree, INR):** gem packs, bundles and single items. Supabase Edge Functions `create-checkout`, `confirm-payment` and `cashfree-webhook` (in `supabase/functions/`). Set these secrets in Supabase → Edge Functions → Secrets:
+  - `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_ENV` = `production` (or `sandbox` to test)
+  - In the Cashfree dashboard, add webhook URL `https://<project>.supabase.co/functions/v1/cashfree-webhook`.
+- **Invite & earn:** `?ref=<friend code>` links give the new player and the inviter 50 Gems each (capped).

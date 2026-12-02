@@ -3,7 +3,8 @@ import { buildLevel, validateGame } from './engine';
 import { explore, reachabilityWarnings } from './solver';
 import {
   WORLD_D, WORLD_H, WORLD_W, defaultRules,
-  type GameDef, type GameMode, type Mood, type Question, type Rules, type StoryBeat, type ThemeId, type Weather,
+  inCategory,
+  type CategoryId, type GameDef, type GameMode, type Mood, type Question, type Rules, type StoryBeat, type ThemeId, type Weather,
 } from './types';
 
 /**
@@ -31,9 +32,9 @@ export interface Plan {
 
 const has = (t: string, ...words: string[]) => words.some((w) => new RegExp(`\\b${w}`, 'i').test(t));
 
-export function planFromText(text: string): Plan {
+export function planFromText(text: string, fallback: GameMode = 'race'): Plan {
   const t = ` ${text.toLowerCase()} `;
-  let mode: GameMode = 'race';
+  let mode: GameMode = fallback;
   if (has(t, 'quiz', 'question', 'school', 'test', 'exam', 'learn', 'math', 'maths', 'science', 'spelling', 'geography', 'capital', 'homework', 'revision', 'trivia')) mode = 'quiz';
   else if (has(t, 'king of the hill', 'hill', 'capture', 'hold the')) mode = 'hill';
   else if (has(t, 'last one', 'last man', 'survive', 'survival', 'floor is lava', 'disaster', 'elimination') && !has(t, 'collect', 'coin', 'gem')) mode = 'survival';
@@ -464,8 +465,8 @@ function placeItems(def: GameDef, plan: Plan, built: Built, r: R) {
 }
 
 /** Build a complete game from a description. Retries seeds until the world is beatable. */
-export function generateGame(text: string, owner: { id: string; name: string }, seed = Date.now()): GameDef {
-  const plan = planFromText(text);
+export function generateGame(text: string, owner: { id: string; name: string }, seed = Date.now(), fallback?: GameMode): GameDef {
+  const plan = planFromText(text, fallback);
   let best: GameDef | null = null;
   for (let attempt = 0; attempt < 14; attempt++) {
     const r = rng(seed + attempt * 7919);
@@ -517,3 +518,56 @@ export const EXAMPLE_PROMPTS = [
   'Zombie tag in a city at night',
   'Space survival with 3 lives',
 ];
+
+/* ------------------------------------------------------------------ */
+/* "Made for you": fresh games in the kinds of game each player picked */
+/* ------------------------------------------------------------------ */
+
+export const CATEGORY_PROMPTS: Record<CategoryId, string[]> = {
+  fight: ['Ninja fight on a floating sky arena', 'Volcano brawl with rising lava', 'Robot boxing ring in a thunderstorm', 'Snow castle battle with 3 lives'],
+  race: ['Candy tower obby', 'Sky islands parkour race in the wind', 'Spooky forest escape race at night', 'Sunset maze run'],
+  learn: ['Math quiz with snow', 'Science quiz on a sunny day', 'Geography quiz on a sunset beach', 'Space quiz at night'],
+  arcade: ['Collect 15 gems on sky islands', 'Treasure hunt in a pirate city at sunset', 'Coin rush in a maze before the lava rises', 'Collect 12 stars in a candy forest'],
+  party: ['Zombie tag in a city at night', 'King of the hill on a volcano with punching', 'Funny tag on candy islands', 'King of the hill in the snow'],
+  story: ['A scary maze escape at night', 'Epic dragon tower climb', 'Funny banana island coin hunt', 'Haunted forest mystery race'],
+};
+
+const MADE_TITLES: Record<CategoryId, string[]> = {
+  fight: ['Ninja Sky Duel', 'Volcano Brawl', 'Robo Boxing', 'Snow Castle Clash'],
+  race: ['Candy Tower Climb', 'Windy Sky Run', 'Midnight Forest Escape', 'Sunset Maze Dash'],
+  learn: ['Frosty Math Quiz', 'Sunny Science Quiz', 'Beach Geography Quiz', 'Starry Space Quiz'],
+  arcade: ['Sky Gem Hunt', 'Pirate Treasure Town', 'Lava Maze Coins', 'Candy Star Forest'],
+  party: ['Zombie Tag City', 'Volcano King', 'Candy Island Tag', 'Frozen Hill King'],
+  story: ['The Midnight Maze', 'Dragon Tower Legend', 'Banana Island Mystery', 'Haunted Forest Run'],
+};
+
+const MODE_FOR: Record<CategoryId, GameMode> = { fight: 'battle', race: 'race', learn: 'quiz', arcade: 'coins', party: 'tag', story: 'race' };
+
+function hash(s: string) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return Math.abs(h) || 1;
+}
+
+const madeCache = new Map<string, GameDef>();
+
+/** A few games per chosen kind, generated for this player (same player → same games). */
+export function madeForYou(interests: CategoryId[], userId: string, perCategory = 4): GameDef[] {
+  const out: GameDef[] = [];
+  for (const cat of interests) {
+    CATEGORY_PROMPTS[cat].slice(0, perCategory).forEach((prompt, i) => {
+      const id = `mfy-${cat}-${i}`;
+      const key = `${userId}:${id}`;
+      let g = madeCache.get(key);
+      if (!g) {
+        g = generateGame(prompt, { id: 'playforge', name: 'Made for you' }, hash(key), MODE_FOR[cat]);
+        g = { ...g, id, title: MADE_TITLES[cat][i] ?? g.title, builtin: true, published: true, createdAt: 0, updatedAt: 0 };
+        if (!inCategory(g, cat)) g = { ...g, mode: MODE_FOR[cat] };
+        if (cat === 'story' && g.story.length === 0) g.story = [{ speaker: 'Narrator', text: 'Your adventure begins…' }];
+        madeCache.set(key, g);
+      }
+      out.push(g);
+    });
+  }
+  return out;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { backend, nav, toast, useDataVersion, useOnline } from '../app';
+import { backend, nav, shareInvite, toast, useDataVersion, useOnline } from '../app';
 import type { FriendRequest, Profile } from '../backend/types';
 import { MODE_INFO } from '../game/types';
 import { AvatarIcon } from '../ui/common';
@@ -36,6 +36,7 @@ export default function Friends({ me }: { me: Profile }) {
   return (
     <div className="page friends">
       <h1>Friends</h1>
+      <InviteCard code={me.friendCode} />
       <div className="panel">
         <p>
           Your friend code: <b className="code big">{me.friendCode}</b>
@@ -103,5 +104,23 @@ export default function Friends({ me }: { me: Profile }) {
         <p className="muted small">Waiting on: {reqs.outgoing.map((r) => r.who?.name ?? '?').join(', ')}</p>
       )}
     </div>
+  );
+}
+
+export function InviteCard({ code }: { code: string }) {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    void backend.myReferrals?.().then(setCount).catch(() => {});
+  }, []);
+  return (
+    <section className="invite-card">
+      <div>
+        <h2>🎁 Invite friends, get 50 Gems each</h2>
+        <p>When a friend signs up with your link, you both get 50 Gems.{count ? ` You’ve invited ${count} so far!` : ''}</p>
+      </div>
+      <button className="btn primary big" onClick={() => shareInvite(code)}>
+        Share my invite link
+      </button>
+    </section>
   );
 }

@@ -22,8 +22,8 @@ export default function AvatarPreview3D({ avatar, name, size = 220 }: { avatar: 
     renderer.shadowMap.enabled = true;
     const scene = new THREE.Scene();
     const cam = new THREE.PerspectiveCamera(32, 1 / 1.15, 0.1, 50);
-    cam.position.set(0, 1.35, 4.6);
-    cam.lookAt(0, 0.95, 0);
+    cam.position.set(0, 1.45, 5.3);
+    cam.lookAt(0, 1.05, 0);
     scene.add(new THREE.HemisphereLight('#ffffff', '#3a2f6b', 1.3));
     const key = new THREE.DirectionalLight('#ffffff', 2.4);
     key.position.set(2, 4, 3);

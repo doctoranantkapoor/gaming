@@ -23,3 +23,19 @@ describe('describe-your-game generator', () => {
     }
   });
 });
+
+describe('made for you', () => {
+  it('builds beatable games in exactly the kinds of game the player picked', async () => {
+    const { madeForYou } = await import('./generator');
+    const { inCategory } = await import('./types');
+    const games = madeForYou(['fight', 'learn', 'party'], 'user-1');
+    expect(games).toHaveLength(12);
+    for (const g of games) {
+      const cat = g.id.split('-')[1] as 'fight' | 'learn' | 'party';
+      expect(inCategory(g, cat)).toBe(true);
+      expect(validateGame(g)).toEqual([]);
+      expect(reachabilityWarnings(g)).toEqual([]);
+    }
+    expect(madeForYou(['fight'], 'user-1')[0].blocks).toBe(games[0].blocks); // stable per player
+  });
+});

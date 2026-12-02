@@ -1,4 +1,4 @@
-import type { Avatar } from '../game/avatar';
+import type { Avatar, Gender } from '../game/avatar';
 import type { CategoryId, GameDef } from '../game/types';
 import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
 
@@ -11,6 +11,29 @@ export interface Profile {
   /** Kinds of game this player said they like (asked at sign-up). */
   interests: CategoryId[];
   createdAt: number;
+  /** Your own account details (only known for the signed-in player). */
+  username?: string;
+  gender?: Gender;
+  under13?: boolean;
+}
+
+export interface NewAccount {
+  username: string;
+  password: string;
+  email?: string;
+  /** YYYY-MM-DD */
+  birthDate: string;
+  gender: Gender;
+  avatar: Avatar;
+  interests: CategoryId[];
+}
+
+export interface AccountInfo {
+  hasAccount: boolean;
+  email?: string | null;
+  gender?: Gender;
+  birthYear?: number;
+  under13?: boolean;
 }
 
 export interface FriendRequest {
@@ -55,6 +78,11 @@ export interface Backend {
   kind: 'local' | 'online';
 
   currentUser(): Profile | null;
+  createAccount(a: NewAccount): Promise<{ profile: Profile; recoveryCode: string }>;
+  login(login: string, password: string): Promise<Profile>;
+  resetPassword(username: string, recoveryCode: string, newPassword: string): Promise<Profile>;
+  usernameAvailable(username: string): Promise<boolean>;
+  accountInfo(): Promise<AccountInfo>;
   /** Other players saved on this device (local backend only). */
   savedProfiles(): Profile[];
   createProfile(p: NewProfile): Promise<Profile>;
@@ -93,12 +121,17 @@ export interface Backend {
   myPasses(gameId: string): Promise<string[]>;
   shopItems(): Promise<ShopItem[]>;
   gemPacks(): Promise<GemPack[]>;
-  /** Start a real-money checkout; resolves to the payment page URL. Online only. */
-  checkout?(packId: string, guardianEmail: string): Promise<string>;
+  /** Pay real money (Cashfree) for a gem pack/bundle or one item; opens the payment page. Online only. */
+  checkout?(target: { packId?: string; itemId?: string }, payer: { phone: string; email?: string }): Promise<void>;
+  /** After returning from the payment page: credits the purchase if it was paid. */
+  confirmPayment?(orderId: string): Promise<string>;
 
   /** A code to sign in to this same account on another device (online only). */
   loginCode?(): string | null;
   signInWithCode?(code: string): Promise<Profile>;
+  /** Invite & earn: claim a friend's invite code right after signing up (both get Gems). */
+  claimReferral?(code: string): Promise<{ ok: boolean; referrer?: string; reason?: string }>;
+  myReferrals?(): Promise<number>;
   /** Ask listeners to refresh (e.g. after a friend request arrives). */
   touch?(): void;
 

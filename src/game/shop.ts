@@ -1,8 +1,9 @@
 /** Gems shop catalogue. Prices must match the server's shop_items / gem_packs tables. */
+export type ItemKind = 'hat' | 'figure' | 'back' | 'tool';
 export interface ShopItem {
   id: string;
   name: string;
-  kind: 'hat';
+  kind: ItemKind;
   price: number;
 }
 
@@ -14,6 +15,8 @@ export interface GemPack {
   name?: string;
   items?: string[];
   once_per_player?: boolean;
+  /** Price in Indian rupees (Cashfree). */
+  price_inr?: number;
 }
 
 export interface Wallet {
@@ -49,13 +52,15 @@ export const PERK_INFO: Record<PassPerk, { name: string; icon: string; blurb: st
 
 /** Daily spin wheel prizes and their real odds (must match the server). */
 export const WHEEL: { gems: number; odds: number; color: string }[] = [
-  { gems: 1, odds: 40, color: '#5b4bdb' },
-  { gems: 2, odds: 25, color: '#2a9df4' },
+  { gems: 1, odds: 38, color: '#5b4bdb' },
+  { gems: 2, odds: 24, color: '#2a9df4' },
   { gems: 3, odds: 15, color: '#22c3a6' },
   { gems: 5, odds: 10, color: '#7bd148' },
-  { gems: 10, odds: 6, color: '#ffb627' },
-  { gems: 25, odds: 3, color: '#ff7a3d' },
-  { gems: 100, odds: 0.9, color: '#ff3d7f' },
+  { gems: 10, odds: 6.5, color: '#ffb627' },
+  { gems: 25, odds: 3.5, color: '#ff7a3d' },
+  { gems: 50, odds: 1.8, color: '#e64980' },
+  { gems: 100, odds: 0.8, color: '#b14dff' },
+  { gems: 200, odds: 0.3, color: '#ff3d3d' },
   { gems: 500, odds: 0.1, color: '#ffd24a' },
 ];
 
@@ -70,15 +75,31 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: 'hat:wizard', name: 'Wizard hat', kind: 'hat', price: 300 },
   { id: 'hat:crown', name: 'Golden crown', kind: 'hat', price: 450 },
   { id: 'hat:halo', name: 'Halo', kind: 'hat', price: 600 },
+  { id: 'figure:elf', name: 'Forest Elf', kind: 'figure', price: 700 },
+  { id: 'figure:robot', name: 'Robot', kind: 'figure', price: 800 },
+  { id: 'figure:ninja', name: 'Ninja', kind: 'figure', price: 900 },
+  { id: 'figure:knight', name: 'Knight', kind: 'figure', price: 1000 },
+  { id: 'figure:astronaut', name: 'Astronaut', kind: 'figure', price: 1200 },
+  { id: 'figure:hero', name: 'Superhero', kind: 'figure', price: 1500 },
+  { id: 'back:none', name: 'Nothing', kind: 'back', price: 0 },
+  { id: 'back:cape', name: 'Hero cape', kind: 'back', price: 250 },
+  { id: 'back:angel', name: 'Angel wings', kind: 'back', price: 900 },
+  { id: 'back:jetpack', name: 'Jetpack', kind: 'back', price: 1100 },
+  { id: 'back:dragon', name: 'Dragon wings', kind: 'back', price: 1400 },
+  { id: 'tool:none', name: 'Nothing', kind: 'tool', price: 0 },
+  { id: 'tool:wand', name: 'Magic wand', kind: 'tool', price: 350 },
+  { id: 'tool:sword', name: 'Glow sword', kind: 'tool', price: 400 },
+  { id: 'tool:guitar', name: 'Rock guitar', kind: 'tool', price: 500 },
+  { id: 'tool:hammer', name: 'Thunder hammer', kind: 'tool', price: 600 },
 ];
 
 export const GEM_PACKS: GemPack[] = [
-  { id: 'pack-100', gems: 100, amount_cents: 99, currency: 'usd', name: '100 Gems' },
-  { id: 'pack-550', gems: 550, amount_cents: 499, currency: 'usd', name: '550 Gems' },
-  { id: 'pack-1200', gems: 1200, amount_cents: 999, currency: 'usd', name: '1200 Gems' },
-  { id: 'pack-2600', gems: 2600, amount_cents: 1999, currency: 'usd', name: '2600 Gems' },
-  { id: 'bundle-starter', gems: 300, amount_cents: 299, currency: 'usd', name: 'Starter Pack', items: ['hat:tophat'], once_per_player: true },
-  { id: 'bundle-legend', gems: 2000, amount_cents: 1499, currency: 'usd', name: 'Legend Pack', items: ['hat:crown', 'hat:halo'] },
+  { id: 'bundle-starter', gems: 300, amount_cents: 299, currency: 'usd', name: 'Starter Pack', items: ['hat:tophat', 'back:cape'], once_per_player: true, price_inr: 249 },
+  { id: 'pack-100', gems: 100, amount_cents: 99, currency: 'usd', name: '100 Gems', price_inr: 79 },
+  { id: 'pack-550', gems: 550, amount_cents: 499, currency: 'usd', name: '550 Gems', price_inr: 399 },
+  { id: 'pack-1200', gems: 1200, amount_cents: 999, currency: 'usd', name: '1200 Gems', price_inr: 799 },
+  { id: 'bundle-legend', gems: 2000, amount_cents: 1499, currency: 'usd', name: 'Legend Pack', items: ['hat:crown', 'hat:halo', 'back:dragon', 'figure:knight'], price_inr: 1199 },
+  { id: 'pack-2600', gems: 2600, amount_cents: 1999, currency: 'usd', name: '2600 Gems', price_inr: 1599 },
 ];
 
 export const DAILY_GEMS = 5;
@@ -106,14 +127,37 @@ export function localDailyDeal(now = new Date()): DailyDeal {
   return { itemId: item.id, name: item.name, price: item.price, dealPrice: Math.floor(item.price * 0.7), endsAt: end.getTime() };
 }
 
+export function itemPrice(id: string): number {
+  return SHOP_ITEMS.find((i) => i.id === id)?.price ?? 0;
+}
+
+export function ownsItem(w: Wallet | null, id: string): boolean {
+  return itemPrice(id) === 0 || !!w?.owned.includes(id);
+}
+
 export function hatPrice(hat: string): number {
-  return SHOP_ITEMS.find((i) => i.id === `hat:${hat}`)?.price ?? 0;
+  return itemPrice(`hat:${hat}`);
 }
 
 export function ownsHat(w: Wallet | null, hat: string): boolean {
-  return hatPrice(hat) === 0 || !!w?.owned.includes(`hat:${hat}`);
+  return ownsItem(w, `hat:${hat}`);
+}
+
+/** Your own starting figure (matching your gender) is free; any other figure must be bought. */
+export function ownsFigure(w: Wallet | null, figure: string, gender: string | undefined): boolean {
+  if (figure === 'boy' || figure === 'girl') return !gender || figure === gender;
+  return !!w?.owned.includes(`figure:${figure}`);
+}
+
+export function formatINR(rupees: number): string {
+  return `₹${rupees.toLocaleString('en-IN')}`;
+}
+
+/** Rupee price of a single item bought with money (matches the server). */
+export function itemPriceInr(gems: number): number {
+  return Math.ceil((gems * 0.75) / 10) * 10 - 1;
 }
 
 export function formatPrice(p: GemPack): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency: p.currency.toUpperCase() }).format(p.amount_cents / 100);
+  return p.price_inr ? formatINR(p.price_inr) : new Intl.NumberFormat(undefined, { style: 'currency', currency: p.currency.toUpperCase() }).format(p.amount_cents / 100);
 }

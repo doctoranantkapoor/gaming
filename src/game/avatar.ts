@@ -8,6 +8,38 @@ export type FaceId = 'happy' | 'cool' | 'wink' | 'grr' | 'wow' | 'sleepy';
 export type HatId = 'none' | 'cap' | 'crown' | 'cat' | 'bow' | 'wizard' | 'halo' | 'horns' | 'headphones' | 'tophat';
 
 export type HairId = 'short' | 'long' | 'spiky' | 'ponytail' | 'afro' | 'bun' | 'bald';
+/** Body figures. 'boy'/'girl' are the free starting figure (set by the account's gender); the rest are bought. */
+export type FigureId = 'boy' | 'girl' | 'robot' | 'knight' | 'ninja' | 'astronaut' | 'hero' | 'elf';
+export type BackId = 'none' | 'cape' | 'angel' | 'dragon' | 'jetpack';
+export type ToolId = 'none' | 'sword' | 'wand' | 'hammer' | 'guitar';
+export type Gender = 'boy' | 'girl';
+
+export const FIGURES: { id: FigureId; name: string; icon: string }[] = [
+  { id: 'boy', name: 'Boy', icon: '👦' },
+  { id: 'girl', name: 'Girl', icon: '👧' },
+  { id: 'robot', name: 'Robot', icon: '🤖' },
+  { id: 'knight', name: 'Knight', icon: '🛡️' },
+  { id: 'ninja', name: 'Ninja', icon: '🥷' },
+  { id: 'astronaut', name: 'Astronaut', icon: '👩‍🚀' },
+  { id: 'hero', name: 'Superhero', icon: '🦸' },
+  { id: 'elf', name: 'Forest Elf', icon: '🧝' },
+];
+export const BACKS: { id: BackId; name: string; icon: string }[] = [
+  { id: 'none', name: 'Nothing', icon: '—' },
+  { id: 'cape', name: 'Hero cape', icon: '🧣' },
+  { id: 'angel', name: 'Angel wings', icon: '🪽' },
+  { id: 'dragon', name: 'Dragon wings', icon: '🐉' },
+  { id: 'jetpack', name: 'Jetpack', icon: '🚀' },
+];
+export const TOOLS: { id: ToolId; name: string; icon: string }[] = [
+  { id: 'none', name: 'Nothing', icon: '—' },
+  { id: 'sword', name: 'Glow sword', icon: '🗡️' },
+  { id: 'wand', name: 'Magic wand', icon: '🪄' },
+  { id: 'hammer', name: 'Thunder hammer', icon: '🔨' },
+  { id: 'guitar', name: 'Rock guitar', icon: '🎸' },
+];
+/** Figures that wear a helmet: no hair or hat shows. */
+export const HELMET_FIGURES: FigureId[] = ['robot', 'knight', 'astronaut'];
 export type BuildId = 'normal' | 'tall' | 'chunky' | 'small';
 
 export interface Avatar {
@@ -26,6 +58,9 @@ export interface Avatar {
   pants?: string;
   shoes?: string;
   build?: BuildId;
+  figure?: FigureId;
+  back?: BackId;
+  tool?: ToolId;
 }
 
 export const SKIN_TONES = ['#ffe0c7', '#f6c9a3', '#e8b08a', '#d39a6a', '#b97d52', '#9a6440', '#7a4a2e', '#5a3520'];
@@ -83,16 +118,20 @@ export const HATS: { id: HatId; name: string }[] = [
   { id: 'tophat', name: 'Top hat' },
 ];
 
-export function randomAvatar(style: 'blob' | 'human' = 'human'): Avatar {
+export function randomAvatar(style: 'blob' | 'human' = 'human', gender?: Gender): Avatar {
   const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+  const g = gender ?? (Math.random() < 0.5 ? 'boy' : 'girl');
   return {
     style,
+    figure: g,
+    back: 'none',
+    tool: 'none',
     body: pick(BODY_COLORS.slice(0, 9)),
     face: pick(FACES.filter((f) => f.id !== 'sleepy')).id,
     hat: pick(['none', 'cap', 'cat', 'bow'] as HatId[]),
     hatColor: pick(HAT_COLORS),
     skin: pick(SKIN_TONES),
-    hair: pick(HAIRS.slice(0, 6)).id,
+    hair: g === 'girl' ? pick(['long', 'ponytail', 'bun', 'afro'] as HairId[]) : pick(['short', 'spiky', 'afro'] as HairId[]),
     hairColor: pick(HAIR_COLORS),
     sleeves: Math.random() < 0.5 ? 'short' : 'long',
     pants: pick(PANTS_COLORS),
@@ -123,9 +162,33 @@ export interface AvatarPose {
 }
 
 /** A human avatar as a head-and-shoulders portrait inside the square (x, y, s, s). */
-function drawHumanBust(ctx: CanvasRenderingContext2D, a: Avatar, x: number, y: number, s: number, pose: AvatarPose) {
+function drawHumanBust(ctx: CanvasRenderingContext2D, a0: Avatar, x: number, y: number, s: number, pose: AvatarPose) {
+  const fig = a0.figure ?? 'boy';
+  const suit: Partial<Record<FigureId, string>> = { ninja: '#1d1d24', astronaut: '#f1f3f5', elf: '#3a7d44', knight: '#c9d2dc', robot: '#b8c4d0' };
+  const a: Avatar = { ...a0, body: suit[fig] ?? a0.body, skin: fig === 'robot' ? '#9aa7b4' : fig === 'knight' ? '#c9d2dc' : a0.skin };
   const h = humanParts(a);
+  const helmet = HELMET_FIGURES.includes(fig) || fig === 'ninja';
   ctx.save();
+  // back items peek out behind the shoulders
+  const back = a.back ?? (fig === 'hero' ? 'cape' : 'none');
+  if (back === 'angel' || back === 'dragon') {
+    ctx.fillStyle = back === 'angel' ? '#ffffff' : '#7c3aed';
+    for (const sd of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x + s * 0.5, y + s * 0.85);
+      ctx.quadraticCurveTo(x + s * (0.5 + sd * 0.62), y + s * 0.45, x + s * (0.5 + sd * 0.5), y + s * 1.05);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (back === 'cape') {
+    ctx.fillStyle = fig === 'hero' ? '#e63946' : a.hatColor;
+    rr(ctx, x + s * 0.02, y + s * 0.74, s * 0.96, s * 0.6, s * 0.2);
+    ctx.fill();
+  } else if (back === 'jetpack') {
+    ctx.fillStyle = '#b0b8c1';
+    ctx.fillRect(x + s * 0.02, y + s * 0.74, s * 0.12, s * 0.4);
+    ctx.fillRect(x + s * 0.86, y + s * 0.74, s * 0.12, s * 0.4);
+  }
   // shoulders / shirt
   ctx.fillStyle = a.body;
   rr(ctx, x + s * 0.08, y + s * 0.78, s * 0.84, s * 0.5, s * 0.22);
@@ -135,7 +198,9 @@ function drawHumanBust(ctx: CanvasRenderingContext2D, a: Avatar, x: number, y: n
   ctx.fillRect(x + s * 0.42, y + s * 0.66, s * 0.16, s * 0.16);
   // hair behind the head
   ctx.fillStyle = h.hairColor;
-  if (h.hair === 'long') {
+  if (helmet) {
+    /* no hair under helmets and hoods */
+  } else if (h.hair === 'long') {
     rr(ctx, x + s * 0.14, y + s * 0.02, s * 0.72, s * 0.86, s * 0.2);
     ctx.fill();
   }
@@ -158,7 +223,9 @@ function drawHumanBust(ctx: CanvasRenderingContext2D, a: Avatar, x: number, y: n
   ctx.stroke();
   // hair on top
   ctx.fillStyle = h.hairColor;
-  if (h.hair === 'short' || h.hair === 'long' || h.hair === 'ponytail') {
+  if (helmet) {
+    /* helmet below */
+  } else if (h.hair === 'short' || h.hair === 'long' || h.hair === 'ponytail') {
     rr(ctx, x + s * 0.18, y + s * 0.06, s * 0.64, s * 0.2, s * 0.1);
     ctx.fill();
     ctx.fillRect(x + s * 0.18, y + s * 0.14, s * 0.08, s * 0.22);
@@ -185,9 +252,75 @@ function drawHumanBust(ctx: CanvasRenderingContext2D, a: Avatar, x: number, y: n
     ctx.fill();
   }
   ctx.restore();
-  drawFace(ctx, a, x + s * 0.2, y + s * 0.1, s * 0.6, pose);
+  if (fig !== 'robot' && fig !== 'knight') drawFace(ctx, a, x + s * 0.2, y + s * 0.1, s * 0.6, pose);
+  ctx.save();
+  if (fig === 'robot') {
+    ctx.fillStyle = '#22e3c4';
+    rr(ctx, x + s * 0.27, y + s * 0.3, s * 0.46, s * 0.12, s * 0.05);
+    ctx.fill();
+    ctx.fillStyle = '#9aa7b4';
+    ctx.fillRect(x + s * 0.49, y - s * 0.02, s * 0.02, s * 0.12);
+    ctx.fillStyle = '#ff3d7f';
+    ctx.beginPath();
+    ctx.arc(x + s * 0.5, y - s * 0.03, s * 0.04, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (fig === 'knight') {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(x + s * 0.28, y + s * 0.34, s * 0.44, s * 0.05);
+    ctx.fillStyle = '#e63946';
+    rr(ctx, x + s * 0.44, y - s * 0.04, s * 0.12, s * 0.18, s * 0.05);
+    ctx.fill();
+  } else if (fig === 'ninja') {
+    ctx.fillStyle = '#1d1d24';
+    rr(ctx, x + s * 0.18, y + s * 0.06, s * 0.64, s * 0.22, s * 0.1);
+    ctx.fill();
+    ctx.fillRect(x + s * 0.2, y + s * 0.46, s * 0.6, s * 0.24);
+    ctx.fillStyle = '#e63946';
+    ctx.fillRect(x + s * 0.18, y + s * 0.24, s * 0.64, s * 0.04);
+  } else if (fig === 'astronaut') {
+    ctx.strokeStyle = 'rgba(190,225,255,0.9)';
+    ctx.lineWidth = Math.max(1.5, s * 0.04);
+    ctx.fillStyle = 'rgba(190,225,255,0.18)';
+    ctx.beginPath();
+    ctx.arc(x + s * 0.5, y + s * 0.4, s * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (fig === 'hero') {
+    ctx.fillStyle = '#1d1d24';
+    ctx.fillRect(x + s * 0.22, y + s * 0.3, s * 0.56, s * 0.08);
+  } else if (fig === 'elf') {
+    ctx.fillStyle = h.skin;
+    for (const sd of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x + s * (0.5 + sd * 0.28), y + s * 0.3);
+      ctx.lineTo(x + s * (0.5 + sd * 0.44), y + s * 0.18);
+      ctx.lineTo(x + s * (0.5 + sd * 0.28), y + s * 0.44);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  const tool = a.tool ?? 'none';
+  if (tool !== 'none') {
+    ctx.translate(x + s * 0.84, y + s * 0.92);
+    ctx.rotate(-0.6);
+    ctx.fillStyle = tool === 'sword' ? '#7cf7ff' : tool === 'wand' ? '#3b2314' : tool === 'hammer' ? '#5c4033' : '#e63946';
+    ctx.fillRect(-s * 0.025, -s * 0.36, s * 0.05, s * 0.36);
+    if (tool === 'wand') {
+      ctx.fillStyle = '#ffe066';
+      ctx.beginPath();
+      ctx.arc(0, -s * 0.38, s * 0.05, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (tool === 'hammer') {
+      ctx.fillStyle = '#9aa7b4';
+      ctx.fillRect(-s * 0.1, -s * 0.44, s * 0.2, s * 0.1);
+    } else if (tool === 'sword') {
+      ctx.fillStyle = '#ffd24a';
+      ctx.fillRect(-s * 0.08, -s * 0.02, s * 0.16, s * 0.04);
+    }
+  }
+  ctx.restore();
   // hats
-  if (a.hat !== 'none') {
+  if (a.hat !== 'none' && !helmet) {
     const hatOnly: Avatar = { ...a, style: 'blob' };
     ctx.save();
     ctx.translate(x + s * 0.2, y + s * 0.1);

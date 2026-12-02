@@ -120,6 +120,13 @@ export function useAllGames(): { games: GameWithStats[]; liked: Set<string>; loa
 }
 
 export async function loadGame(id: string): Promise<GameDef | null> {
+  if (id.startsWith('mfy-')) {
+    const me = backend.currentUser();
+    const cat = id.split('-')[1] as import('./game/types').CategoryId;
+    const { madeForYou } = await import('./game/generator');
+    const made = me ? madeForYou([cat], me.id).find((g) => g.id === id) : undefined;
+    return made ? normalizeGame(made) : null;
+  }
   const g = findBuiltin(id) ?? (await backend.getGame(id));
   return g ? normalizeGame(g) : null;
 }
@@ -138,6 +145,41 @@ export function hostServer(game: GameDef, isPublic = true) {
   const code = shortCode(4);
   pendingHost = { code, game, isPublic };
   nav(`/room/${code}`);
+}
+
+/** Personal invite link: friends who sign up with it give you both 50 Gems. */
+export function referralLink(friendCode: string) {
+  return `${location.origin}${location.pathname}?ref=${friendCode}`;
+}
+
+/** Remember an invite code from the link the player arrived with (kept until they sign up). */
+export function pendingReferral(): string | null {
+  try {
+    const fromUrl = new URLSearchParams(location.search).get('ref');
+    if (fromUrl) localStorage.setItem('pf:ref', fromUrl.toUpperCase().slice(0, 8));
+    return localStorage.getItem('pf:ref');
+  } catch {
+    return null;
+  }
+}
+
+export async function shareInvite(friendCode: string) {
+  const url = referralLink(friendCode);
+  const text = 'Play 3D games with me on PlayForge! Sign up with my link and we both get 50 free Gems 💎';
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: 'PlayForge', text, url });
+      return;
+    }
+  } catch {
+    /* cancelled */
+  }
+  try {
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    toast('Invite link copied — paste it to your friends!');
+  } catch {
+    toast(url);
+  }
 }
 
 export function inviteLink(code: string) {

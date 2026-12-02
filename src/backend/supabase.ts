@@ -37,10 +37,12 @@ function writeJSON(key: string, value: unknown) {
   }
 }
 
-function toProfile(row: any): Profile {
+function toProfile(row: any, extra: Partial<Profile> = {}): Profile {
   return {
+    ...extra,
     id: row.id,
-    name: row.name,
+    username: row.username ?? extra.username,
+    name: row.username ?? row.name,
     avatar: row.avatar,
     interests: row.interests ?? [],
     friendCode: row.friend_code,
@@ -153,7 +155,13 @@ export class SupabaseBackend implements Backend {
     });
     // Refresh the cached profile in the background so name/avatar stay current.
     const acc = this.account();
-    if (acc) void this.rpc('get_me', {}).then((row) => row && this.storeProfile(toProfile(row))).catch(() => {});
+    if (acc)
+      void this.rpc('get_me', {})
+        .then((row) => row && this.storeProfile(toProfile(row, { gender: acc.profile.gender, under13: acc.profile.under13 })))
+        .catch((e) => {
+          // Logged out elsewhere (e.g. password reset): forget this device's session.
+          if (String(e?.message).includes('not_signed_in')) void this.signOut();
+        });
   }
 
   /* ---------- plumbing ---------- */
@@ -223,6 +231,52 @@ export class SupabaseBackend implements Backend {
     return Object.values(this.accounts()).map((a) => a.profile);
   }
 
+  async createAccount(a: import('./types').NewAccount) {
+    const res = await this.rpc<{ profile: any; secret: string; recoveryCode: string; under13: boolean }>(
+      'create_account',
+      {
+        p_username: a.username.trim(),
+        p_password: a.password,
+        p_email: a.email?.trim() || null,
+        p_birth_date: a.birthDate,
+        p_gender: a.gender,
+        p_avatar: a.avatar,
+        p_interests: a.interests,
+      },
+      false,
+    );
+    const profile = toProfile(res.profile, { gender: a.gender, under13: res.under13 });
+    this.storeProfile(profile, res.secret);
+    this.setCurrent(profile.id);
+    return { profile, recoveryCode: res.recoveryCode };
+  }
+
+  private async finishLogin(res: { profile: any; secret: string; under13: boolean }) {
+    const base = toProfile(res.profile, { under13: res.under13 });
+    this.storeProfile(base, res.secret);
+    this.setCurrent(base.id);
+    const info = await this.accountInfo().catch(() => null);
+    const p = { ...base, gender: info?.gender, under13: info?.under13 ?? res.under13 };
+    this.storeProfile(p, res.secret);
+    return p;
+  }
+
+  async login(login: string, password: string) {
+    return this.finishLogin(await this.rpc('login', { p_login: login.trim(), p_password: password }, false));
+  }
+
+  async resetPassword(username: string, recoveryCode: string, newPassword: string) {
+    return this.finishLogin(await this.rpc('reset_password', { p_username: username.trim(), p_recovery: recoveryCode, p_new_password: newPassword }, false));
+  }
+
+  async usernameAvailable(username: string) {
+    return !!(await this.rpc<boolean>('username_available', { p_username: username.trim() }, false));
+  }
+
+  async accountInfo() {
+    return await this.rpc<import('./types').AccountInfo>('my_account', {});
+  }
+
   async createProfile(p: NewProfile) {
     const res = await this.rpc<{ profile: any; secret: string }>('create_profile', { p_name: p.name, p_avatar: p.avatar, p_interests: p.interests }, false);
     const profile = toProfile(res.profile);
@@ -245,12 +299,19 @@ export class SupabaseBackend implements Backend {
       p_avatar: patch.avatar ?? me.avatar,
       p_interests: patch.interests ?? me.interests,
     });
-    const p = toProfile(row);
+    const p = toProfile(row, { gender: me.gender, under13: me.under13 });
     this.storeProfile(p);
     return p;
   }
 
   async signOut() {
+    const acc = this.account();
+    if (acc) {
+      await this.rpc('logout', {}).catch(() => {});
+      const all = this.accounts();
+      delete all[acc.profile.id];
+      writeJSON(K.accounts, all);
+    }
     try {
       sessionStorage.removeItem(K.me);
       localStorage.removeItem(K.last);
@@ -361,7 +422,7 @@ export class SupabaseBackend implements Backend {
   }
 
   async listFriends() {
-    return ((await this.rpc<any[]>('my_friends', {})) ?? []).map(toProfile);
+    return ((await this.rpc<any[]>('my_friends', {})) ?? []).map((r) => toProfile(r));
   }
 
   async removeFriend(userId: string) {
@@ -424,11 +485,11 @@ export class SupabaseBackend implements Backend {
     return (data ?? []) as GemPack[];
   }
 
-  async checkout(packId: string, guardianEmail: string) {
+  async checkout(target: { packId?: string; itemId?: string }, payer: { phone: string; email?: string }) {
     const acc = this.account();
     if (!acc) throw new Error('Not signed in');
     const { data, error } = await this.sb.functions.invoke('create-checkout', {
-      body: { userId: acc.profile.id, secret: acc.secret, packId, guardianEmail, returnUrl: location.href.split('#')[0] },
+      body: { userId: acc.profile.id, secret: acc.secret, ...target, phone: payer.phone, email: payer.email, returnUrl: location.href.split('?')[0].split('#')[0] },
     });
     if (error) {
       let code = 'payments_unavailable';
@@ -440,7 +501,26 @@ export class SupabaseBackend implements Backend {
       }
       throw new Error(code);
     }
-    return (data as { url: string }).url;
+    const { paymentSessionId, mode } = data as { paymentSessionId: string; mode: 'production' | 'sandbox' };
+    const Cashfree = await loadCashfree();
+    await Cashfree({ mode }).checkout({ paymentSessionId, redirectTarget: '_self' });
+  }
+
+  async claimReferral(code: string) {
+    const r = await this.rpc<{ ok: boolean; referrer?: string; reason?: string }>('claim_referral', { p_code: code });
+    this.emit();
+    return r;
+  }
+
+  async myReferrals() {
+    return (await this.rpc<number>('my_referrals', {})) ?? 0;
+  }
+
+  async confirmPayment(orderId: string) {
+    const { data, error } = await this.sb.functions.invoke('confirm-payment', { body: { orderId } });
+    if (error) return 'unknown';
+    this.emit();
+    return String((data as { status?: string })?.status ?? 'unknown');
   }
 
   /* ---------- realtime ---------- */
@@ -456,4 +536,22 @@ export class SupabaseBackend implements Backend {
       .catch(() => {})
       .finally(() => void this.sb.removeChannel(ch));
   }
+}
+
+/** Cashfree's checkout script, loaded only when someone pays. */
+let cashfreeScript: Promise<any> | null = null;
+function loadCashfree(): Promise<(o: { mode: string }) => { checkout: (o: object) => Promise<unknown> }> {
+  cashfreeScript ??= new Promise((resolve, reject) => {
+    const w = window as unknown as { Cashfree?: unknown };
+    if (w.Cashfree) return resolve(w.Cashfree);
+    const el = document.createElement('script');
+    el.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+    el.onload = () => resolve((window as unknown as { Cashfree: unknown }).Cashfree);
+    el.onerror = () => {
+      cashfreeScript = null;
+      reject(new Error('gateway_error'));
+    };
+    document.head.appendChild(el);
+  });
+  return cashfreeScript;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { AccountInfo } from '../backend/types';
 import { backend, nav, online, toast } from '../app';
 import type { Profile as P } from '../backend/types';
 import { disableTilt, enableTilt, getSettings, onSettings, setSettings } from '../game/fx';
@@ -11,6 +12,10 @@ export default function Profile({ me }: { me: P }) {
   const [interests, setInterests] = useState(me.interests);
   const settings = useSyncExternalStore(onSettings, getSettings);
   const [muted, setMutedState] = useState(isMuted());
+  const [info, setInfo] = useState<AccountInfo | null>(null);
+  useEffect(() => {
+    void backend.accountInfo().then(setInfo).catch(() => {});
+  }, [me.id]);
   useEffect(() => {
     setAvatar(me.avatar);
     setName(me.name);
@@ -20,25 +25,61 @@ export default function Profile({ me }: { me: P }) {
 
   return (
     <div className="page profile">
-      <h1>Your profile</h1>
+      <div className="profile-head">
+        <h1>{me.username ?? me.name}</h1>
+        <button
+          className="btn"
+          onClick={async () => {
+            await backend.signOut();
+            nav('/');
+          }}
+        >
+          Log out
+        </button>
+      </div>
+      <div className="panel account-info">
+        <div>
+          <span className="muted small">Friend code</span>
+          <b className="code">{me.friendCode}</b>
+        </div>
+        {info?.hasAccount && (
+          <>
+            <div>
+              <span className="muted small">Email</span>
+              <b>{info.email ? info.email.replace(/^(.).*(@.*)$/, '$1•••$2') : 'Not added'}</b>
+            </div>
+            <div>
+              <span className="muted small">Character</span>
+              <b>{info.gender === 'girl' ? 'Girl' : 'Boy'} figure</b>
+            </div>
+            <div>
+              <span className="muted small">Safety</span>
+              <b>{info.under13 ? 'Under-13 protections on' : 'Standard'}</b>
+            </div>
+          </>
+        )}
+      </div>
       <div className="panel">
-        <label className="field">
-          <span>Player name</span>
-          <input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <p className="muted small">
-          Your friend code: <b className="code">{me.friendCode}</b> — share it so friends can add you.
-        </p>
-        <AvatarBuilder value={avatar} onChange={setAvatar} name={name} />
+        {!me.username && (
+          <label className="field">
+            <span>Player name</span>
+            <input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} />
+          </label>
+        )}
+        <AvatarBuilder value={avatar} onChange={setAvatar} name={me.username ?? name} gender={info?.gender ?? me.gender} />
         <h2>Games I like</h2>
         <InterestPicker value={interests} onChange={setInterests} />
         <button
           className="btn primary big"
           disabled={!dirty || !name.trim()}
           onClick={async () => {
-            const p = await backend.updateProfile({ name, avatar, interests });
-            online.setMe(p);
-            toast('Saved!');
+            try {
+              const p = await backend.updateProfile({ name, avatar, interests });
+              online.setMe(p);
+              toast('Saved!');
+            } catch (e) {
+              toast((e as Error).message.includes('item_not_owned') ? 'Unlock that item in the Shop first 💎' : 'Couldn’t save — try again.');
+            }
           }}
         >
           Save
@@ -98,8 +139,8 @@ export default function Profile({ me }: { me: P }) {
       </div>
 
       <div className="panel">
-        <h2>Players on this device</h2>
-        <p className="muted small">Switch to another player, e.g. to test multiplayer in two tabs.</p>
+        <h2>Accounts on this device</h2>
+        <p className="muted small">Switch to another account that has logged in here.</p>
         <div className="btn-row">
           {backend
             .savedProfiles()
@@ -116,7 +157,7 @@ export default function Profile({ me }: { me: P }) {
               nav('/');
             }}
           >
-            + New player
+            + Add another account
           </button>
         </div>
       </div>

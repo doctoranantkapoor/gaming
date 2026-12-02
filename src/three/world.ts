@@ -5,7 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { drawFace, humanParts, type Avatar } from '../game/avatar';
+import { HELMET_FIGURES, drawFace, humanParts, type Avatar, type FigureId } from '../game/avatar';
 import { buildLevel, isSolid, type Level } from '../game/engine';
 import { ANSWER_COLORS, B, COLOR_BLOCKS, THEMES, isSolidChar, type GameDef, type Theme, type Weather } from '../game/types';
 
@@ -235,6 +235,10 @@ export class CharacterView {
   private faceTex: THREE.CanvasTexture;
   private blinkT = Math.random() * 4;
   private faceCanvas = document.createElement('canvas');
+  body: THREE.Object3D | null = null;
+  private wings: THREE.Object3D[] = [];
+  private cape: THREE.Mesh | null = null;
+  private flames: THREE.Mesh[] = [];
 
   constructor(
     private avatar: Avatar,
@@ -315,18 +319,27 @@ export class CharacterView {
     const hat = buildHat(avatar, this.bodyMat);
     hat.position.y = 1.42;
     this.root.add(hat);
+    this.addGear(avatar, this.root, 1.05, 0.29, this.arms[1]);
 
   }
 
-  /** A person built from parts: head, hair, torso, arms, legs, shoes. */
+  /** A person built from parts: head, hair, torso, arms, legs, shoes — on a figure (boy, girl, robot, knight…). */
   private buildHuman(avatar: Avatar) {
     const h = humanParts(avatar);
-    const skin = new THREE.MeshStandardMaterial({ color: h.skin, roughness: 0.55 });
-    const shirt = this.bodyMat;
-    const pants = new THREE.MeshStandardMaterial({ color: h.pants, roughness: 0.7 });
-    const shoes = new THREE.MeshStandardMaterial({ color: h.shoes, roughness: 0.5 });
+    const fig = avatar.figure ?? 'boy';
+    const helmet = HELMET_FIGURES.includes(fig);
+    const metal = (c: string) => new THREE.MeshStandardMaterial({ color: c, metalness: 0.85, roughness: 0.25 });
+    const skinColor = fig === 'robot' ? '#9aa7b4' : h.skin;
+    const skin = fig === 'robot' ? metal(skinColor) : new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.55 });
+    const suit: Partial<Record<FigureId, string>> = { ninja: '#1d1d24', astronaut: '#f1f3f5', elf: '#3a7d44', knight: '#c9d2dc', robot: '#b8c4d0' };
+    const shirt = suit[fig] ? (fig === 'knight' || fig === 'robot' ? metal(suit[fig]!) : new THREE.MeshStandardMaterial({ color: suit[fig], roughness: 0.6 })) : this.bodyMat;
+    if (suit[fig]) this.bodyMat = shirt as THREE.MeshStandardMaterial;
+    const pants = suit[fig] ? shirt : new THREE.MeshStandardMaterial({ color: h.pants, roughness: 0.7 });
+    const shoes = new THREE.MeshStandardMaterial({ color: fig === 'elf' ? '#6b4423' : fig === 'astronaut' ? '#9aa0a6' : h.shoes, roughness: 0.5 });
     const hairMat = new THREE.MeshStandardMaterial({ color: h.hairColor, roughness: 0.6 });
-    const scale = { normal: [1, 1], tall: [0.95, 1.08], chunky: [1.18, 1], small: [0.95, 0.88] }[h.build] as [number, number];
+    const girl = fig === 'girl' || (fig !== 'boy' && avatar.hair !== undefined && ['long', 'ponytail', 'bun'].includes(h.hair) && false);
+    const base = { normal: [1, 1], tall: [0.95, 1.08], chunky: [1.18, 1], small: [0.95, 0.88] }[h.build] as [number, number];
+    const scale: [number, number] = [base[0] * (girl ? 0.94 : 1) * (fig === 'knight' ? 1.08 : 1), base[1]];
     const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
@@ -337,6 +350,7 @@ export class CharacterView {
     const body = new THREE.Group();
     body.scale.set(scale[0], scale[1], scale[0]);
     this.root.add(body);
+    this.body = body;
     for (const sd of [-1, 1]) {
       const pivot = new THREE.Group();
       pivot.position.set(sd * 0.14, 0.62, 0);
@@ -345,64 +359,184 @@ export class CharacterView {
       body.add(pivot);
       this.legs.push(pivot);
     }
-    add(body, rbox(0.6, 0.62, 0.34, 0.1), shirt, 0, 0.93, 0);
-    add(body, rbox(0.62, 0.1, 0.36, 0.04), pants, 0, 0.64, 0); // belt line
+    if (girl) {
+      add(body, rbox(0.56, 0.36, 0.32, 0.1), shirt, 0, 1.06, 0);
+      add(body, rbox(0.5, 0.3, 0.31, 0.1), shirt, 0, 0.8, 0);
+    } else add(body, rbox(0.6, 0.62, 0.34, 0.1), shirt, 0, 0.93, 0);
+    add(body, rbox(girl ? 0.54 : 0.62, 0.1, 0.36, 0.04), fig === 'ninja' ? new THREE.MeshStandardMaterial({ color: '#e63946' }) : pants, 0, 0.64, 0);
+    if (fig === 'hero') add(body, new THREE.CircleGeometry(0.11, 24), new THREE.MeshStandardMaterial({ color: '#ffd24a', emissive: '#ffb300', emissiveIntensity: 0.6 }), 0, 1.02, 0.173);
+    if (fig === 'robot') add(body, new THREE.CircleGeometry(0.08, 20), new THREE.MeshStandardMaterial({ color: '#22e3c4', emissive: '#22e3c4', emissiveIntensity: 2 }), 0, 1.02, 0.173);
+    if (fig === 'astronaut') add(body, rbox(0.46, 0.5, 0.18, 0.06), metal('#d8dde3'), 0, 0.98, -0.24);
     for (const sd of [-1, 1]) {
       const pivot = new THREE.Group();
-      pivot.position.set(sd * 0.41, 1.18, 0);
-      if (h.sleeves === 'long') add(pivot, rbox(0.18, 0.52, 0.2, 0.06), shirt, 0, -0.24, 0);
+      pivot.position.set(sd * (girl ? 0.38 : 0.41), 1.18, 0);
+      if (h.sleeves === 'long' || suit[fig]) add(pivot, rbox(0.18, 0.52, 0.2, 0.06), shirt, 0, -0.24, 0);
       else {
         add(pivot, rbox(0.19, 0.22, 0.21, 0.06), shirt, 0, -0.1, 0);
         add(pivot, rbox(0.15, 0.32, 0.17, 0.06), skin, 0, -0.36, 0);
       }
-      add(pivot, new THREE.SphereGeometry(0.09, 12, 10), skin, 0, -0.54, 0);
+      add(pivot, new THREE.SphereGeometry(0.09, 12, 10), fig === 'astronaut' || fig === 'knight' ? shirt : skin, 0, -0.54, 0);
       body.add(pivot);
       this.arms.push(pivot);
     }
     add(body, new THREE.CylinderGeometry(0.08, 0.09, 0.08, 12), skin, 0, 1.27, 0);
-    const head = add(body, rbox(0.5, 0.48, 0.46, 0.14), skin, 0, 1.53, 0);
+    const head = add(body, rbox(0.5, 0.48, 0.46, 0.14), fig === 'knight' ? shirt : skin, 0, 1.53, 0);
     head.receiveShadow = true;
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), new THREE.MeshStandardMaterial({ map: this.faceTex, transparent: true, roughness: 0.6 }));
-    face.position.set(0, 1.52, 0.232);
-    body.add(face);
     const top = 1.77;
-    switch (h.hair) {
-      case 'short':
-        add(body, rbox(0.54, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
-        add(body, rbox(0.54, 0.3, 0.12, 0.05), hairMat, 0, 1.6, -0.2);
-        break;
-      case 'long':
-        add(body, rbox(0.55, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
-        add(body, rbox(0.56, 0.62, 0.14, 0.06), hairMat, 0, 1.42, -0.21);
-        for (const sd of [-1, 1]) add(body, rbox(0.08, 0.4, 0.4, 0.04), hairMat, sd * 0.27, 1.5, -0.02);
-        break;
-      case 'spiky':
-        add(body, rbox(0.54, 0.1, 0.5, 0.05), hairMat, 0, top - 0.04, 0);
-        for (let i = 0; i < 6; i++) {
-          const c = add(body, new THREE.ConeGeometry(0.08, 0.22, 6), hairMat, -0.2 + (i % 3) * 0.2, top + 0.08, i < 3 ? 0.08 : -0.12);
-          c.rotation.z = (i % 3 - 1) * 0.4;
-        }
-        break;
-      case 'ponytail':
-        add(body, rbox(0.54, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
-        add(body, new THREE.SphereGeometry(0.11, 12, 10), hairMat, 0, 1.66, -0.3);
-        add(body, rbox(0.12, 0.36, 0.12, 0.05), hairMat, 0, 1.44, -0.34);
-        break;
-      case 'afro':
-        add(body, new THREE.SphereGeometry(0.36, 18, 14), hairMat, 0, 1.68, -0.06);
-        break;
-      case 'bun':
-        add(body, rbox(0.54, 0.12, 0.5, 0.06), hairMat, 0, top - 0.03, -0.01);
-        add(body, new THREE.SphereGeometry(0.13, 14, 12), hairMat, 0, top + 0.1, -0.06);
-        break;
-      default:
-        break;
+    if (fig === 'robot') {
+      add(body, rbox(0.42, 0.14, 0.02, 0.03), new THREE.MeshStandardMaterial({ color: '#22e3c4', emissive: '#22e3c4', emissiveIntensity: 2.2 }), 0, 1.56, 0.235);
+      add(body, new THREE.CylinderGeometry(0.015, 0.015, 0.22, 8), metal('#9aa7b4'), 0, top + 0.08, 0);
+      add(body, new THREE.SphereGeometry(0.05, 12, 10), new THREE.MeshStandardMaterial({ color: '#ff3d7f', emissive: '#ff3d7f', emissiveIntensity: 2 }), 0, top + 0.2, 0);
+    } else if (fig === 'knight') {
+      add(body, rbox(0.4, 0.05, 0.02, 0.02), new THREE.MeshStandardMaterial({ color: '#111' }), 0, 1.56, 0.236);
+      const plume = add(body, rbox(0.08, 0.3, 0.42, 0.04), new THREE.MeshStandardMaterial({ color: '#e63946', roughness: 0.8 }), 0, top + 0.1, -0.05);
+      plume.rotation.x = -0.2;
+    } else {
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), new THREE.MeshStandardMaterial({ map: this.faceTex, transparent: true, roughness: 0.6 }));
+      face.position.set(0, 1.52, 0.232);
+      body.add(face);
     }
-    const hat = buildHat({ ...avatar, body: h.hairColor }, hairMat);
-    hat.position.y = top + (h.hair === 'afro' ? 0.18 : 0.02);
-    hat.scale.setScalar(0.78);
-    body.add(hat);
+    if (fig === 'ninja') {
+      add(body, rbox(0.52, 0.2, 0.48, 0.05), new THREE.MeshStandardMaterial({ color: '#1d1d24' }), 0, 1.39, 0.005);
+      add(body, rbox(0.54, 0.16, 0.5, 0.05), new THREE.MeshStandardMaterial({ color: '#1d1d24' }), 0, top - 0.04, 0);
+      add(body, rbox(0.56, 0.05, 0.52, 0.02), new THREE.MeshStandardMaterial({ color: '#e63946' }), 0, 1.68, 0);
+    }
+    if (fig === 'hero') add(body, rbox(0.5, 0.09, 0.02, 0.03), new THREE.MeshStandardMaterial({ color: '#1d1d24' }), 0, 1.565, 0.236);
+    if (fig === 'elf') for (const sd of [-1, 1]) {
+      const ear = add(body, new THREE.ConeGeometry(0.05, 0.22, 8), skin, sd * 0.28, 1.6, 0);
+      ear.rotation.z = -sd * 1.1;
+    }
+    if (fig === 'astronaut') {
+      add(body, new THREE.SphereGeometry(0.4, 24, 18), new THREE.MeshPhysicalMaterial({ color: '#cfe9ff', transmission: 0.6, transparent: true, opacity: 0.35, roughness: 0.05, metalness: 0 }), 0, 1.55, 0.02);
+      add(body, new THREE.TorusGeometry(0.33, 0.04, 8, 28), metal('#d8dde3'), 0, 1.24, 0).rotation.x = Math.PI / 2;
+    }
+    if (!helmet && fig !== 'ninja') {
+      switch (h.hair) {
+        case 'short':
+          add(body, rbox(0.54, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
+          add(body, rbox(0.54, 0.3, 0.12, 0.05), hairMat, 0, 1.6, -0.2);
+          break;
+        case 'long':
+          add(body, rbox(0.55, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
+          add(body, rbox(0.56, 0.62, 0.14, 0.06), hairMat, 0, 1.42, -0.21);
+          for (const sd of [-1, 1]) add(body, rbox(0.08, 0.4, 0.4, 0.04), hairMat, sd * 0.27, 1.5, -0.02);
+          break;
+        case 'spiky':
+          add(body, rbox(0.54, 0.1, 0.5, 0.05), hairMat, 0, top - 0.04, 0);
+          for (let i = 0; i < 6; i++) {
+            const c = add(body, new THREE.ConeGeometry(0.08, 0.22, 6), hairMat, -0.2 + (i % 3) * 0.2, top + 0.08, i < 3 ? 0.08 : -0.12);
+            c.rotation.z = (i % 3 - 1) * 0.4;
+          }
+          break;
+        case 'ponytail':
+          add(body, rbox(0.54, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
+          add(body, new THREE.SphereGeometry(0.11, 12, 10), hairMat, 0, 1.66, -0.3);
+          add(body, rbox(0.12, 0.36, 0.12, 0.05), hairMat, 0, 1.44, -0.34);
+          break;
+        case 'afro':
+          add(body, new THREE.SphereGeometry(0.36, 18, 14), hairMat, 0, 1.68, -0.06);
+          break;
+        case 'bun':
+          add(body, rbox(0.54, 0.12, 0.5, 0.06), hairMat, 0, top - 0.03, -0.01);
+          add(body, new THREE.SphereGeometry(0.13, 14, 12), hairMat, 0, top + 0.1, -0.06);
+          break;
+        default:
+          break;
+      }
+    }
+    if (!helmet) {
+      const hat = buildHat({ ...avatar, body: h.hairColor }, hairMat);
+      hat.position.y = top + (h.hair === 'afro' ? 0.18 : 0.02);
+      hat.scale.setScalar(0.78);
+      body.add(hat);
+    }
+    this.addGear(avatar, body, 1.12, 0.19, this.arms[1], fig === 'hero');
     this.root.scale.setScalar(0.88);
+  }
+
+  /** Back items (cape, wings, jetpack) and a held tool. */
+  private addGear(avatar: Avatar, body: THREE.Object3D, backY: number, backZ: number, hand: THREE.Object3D, heroCape = false) {
+    const back = avatar.back && avatar.back !== 'none' ? avatar.back : heroCape ? 'cape' : 'none';
+    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    if (back === 'cape') {
+      const geo = new THREE.PlaneGeometry(0.62, 1.0, 1, 6);
+      geo.translate(0, -0.5, 0);
+      const cape = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: avatar.figure === 'hero' ? '#e63946' : avatar.hatColor, side: THREE.DoubleSide, roughness: 0.7 }));
+      cape.position.set(0, backY + 0.14, -backZ);
+      cape.castShadow = true;
+      body.add(cape);
+      this.cape = cape;
+    } else if (back === 'angel' || back === 'dragon') {
+      const angel = back === 'angel';
+      const mat = angel
+        ? new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#bfe3ff', emissiveIntensity: 0.35, side: THREE.DoubleSide, roughness: 0.6 })
+        : new THREE.MeshStandardMaterial({ color: '#5b2a86', emissive: '#7c3aed', emissiveIntensity: 0.25, side: THREE.DoubleSide, roughness: 0.4 });
+      for (const sd of [-1, 1]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(sd * 0.1, backY, -backZ);
+        const shape = new THREE.Shape();
+        if (angel) {
+          shape.moveTo(0, 0);
+          shape.bezierCurveTo(0.3, 0.45, 0.8, 0.5, 0.95, 0.25);
+          shape.bezierCurveTo(0.8, 0.05, 0.7, -0.25, 0.45, -0.45);
+          shape.bezierCurveTo(0.3, -0.3, 0.12, -0.15, 0, 0);
+        } else {
+          shape.moveTo(0, 0);
+          shape.lineTo(0.95, 0.5);
+          shape.lineTo(0.8, 0.1);
+          shape.lineTo(0.9, -0.15);
+          shape.lineTo(0.62, -0.08);
+          shape.lineTo(0.62, -0.38);
+          shape.lineTo(0.35, -0.2);
+          shape.lineTo(0.2, -0.42);
+          shape.lineTo(0, 0);
+        }
+        const wing = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat);
+        wing.scale.set(sd, 1, 1);
+        wing.castShadow = true;
+        pivot.add(wing);
+        body.add(pivot);
+        this.wings.push(pivot);
+      }
+    } else if (back === 'jetpack') {
+      const metal = new THREE.MeshStandardMaterial({ color: '#b0b8c1', metalness: 0.8, roughness: 0.3 });
+      for (const sd of [-1, 1]) {
+        add(body, new THREE.CylinderGeometry(0.1, 0.1, 0.46, 14), metal, sd * 0.12, backY - 0.05, -backZ - 0.06);
+        const flame = add(body, new THREE.ConeGeometry(0.08, 0.3, 12), new THREE.MeshStandardMaterial({ color: '#ffb300', emissive: '#ff6a00', emissiveIntensity: 2.5, transparent: true, opacity: 0.9 }), sd * 0.12, backY - 0.45, -backZ - 0.06);
+        flame.rotation.x = Math.PI;
+        this.flames.push(flame);
+      }
+      add(body, rbox(0.34, 0.3, 0.1, 0.04), new THREE.MeshStandardMaterial({ color: '#ef476f', roughness: 0.4 }), 0, backY, -backZ + 0.02);
+    }
+    const tool = avatar.tool ?? 'none';
+    if (tool !== 'none') {
+      const g = new THREE.Group();
+      g.position.set(0, -0.56, 0.06);
+      g.rotation.x = Math.PI / 2;
+      const glow = (c: string, i = 2) => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: i });
+      if (tool === 'sword') {
+        add(g, rbox(0.06, 0.8, 0.02, 0.01), glow('#7cf7ff', 1.6), 0, 0.5, 0);
+        add(g, rbox(0.24, 0.05, 0.06, 0.02), new THREE.MeshStandardMaterial({ color: '#ffd24a', metalness: 0.8, roughness: 0.3 }), 0, 0.08, 0);
+        add(g, new THREE.CylinderGeometry(0.03, 0.03, 0.16, 8), new THREE.MeshStandardMaterial({ color: '#4a2f1d' }), 0, -0.02, 0);
+      } else if (tool === 'wand') {
+        add(g, new THREE.CylinderGeometry(0.02, 0.025, 0.5, 8), new THREE.MeshStandardMaterial({ color: '#3b2314' }), 0, 0.2, 0);
+        add(g, new THREE.OctahedronGeometry(0.08), glow('#ffe066', 2.4), 0, 0.5, 0);
+      } else if (tool === 'hammer') {
+        add(g, new THREE.CylinderGeometry(0.03, 0.03, 0.55, 8), new THREE.MeshStandardMaterial({ color: '#5c4033' }), 0, 0.22, 0);
+        add(g, rbox(0.34, 0.18, 0.18, 0.04), new THREE.MeshStandardMaterial({ color: '#9aa7b4', metalness: 0.85, roughness: 0.25 }), 0, 0.5, 0);
+        add(g, rbox(0.06, 0.2, 0.19, 0.01), glow('#7cf7ff', 1.2), 0, 0.5, 0);
+      } else if (tool === 'guitar') {
+        add(g, rbox(0.3, 0.34, 0.08, 0.1), new THREE.MeshStandardMaterial({ color: '#e63946', roughness: 0.35 }), 0, 0.1, 0);
+        add(g, rbox(0.05, 0.46, 0.04, 0.01), new THREE.MeshStandardMaterial({ color: '#3b2314' }), 0, 0.5, 0);
+      }
+      hand.add(g);
+    }
   }
 
   private drawFaceTex(blink: boolean) {
@@ -428,6 +562,13 @@ export class CharacterView {
     this.arms[1].rotation.x = p.attacking ? -1.65 : p.onGround ? swing * 0.8 : -2.4;
     this.arms[1].rotation.z = p.attacking ? 0.25 : 0;
     this.root.position.y = p.onGround ? Math.abs(Math.sin(this.phase)) * 0.06 * moving : 0;
+    const flap = p.onGround ? 0.25 + Math.sin(time * 2) * 0.12 : 0.2 + Math.sin(time * 14) * 0.6;
+    this.wings.forEach((w, i) => (w.rotation.y = (i === 0 ? 1 : -1) * (0.55 - flap)));
+    if (this.cape) this.cape.rotation.x = 0.12 + Math.min(1.1, p.speed * 0.12) + (p.onGround ? 0 : 0.4) + Math.sin(time * 6) * 0.04;
+    for (const f of this.flames) {
+      f.visible = !p.onGround || p.speed > 0.5;
+      f.scale.set(1, (p.onGround ? 0.6 : 1.3) + Math.random() * 0.3, 1);
+    }
 
     this.hurtFlash = Math.max(0, this.hurtFlash - dt);
     this.bodyMat.emissive.set(this.hurtFlash > 0 ? '#ffffff' : p.isIt ? '#ff1744' : p.frozen ? '#4fc3f7' : p.glow ? '#ffc400' : '#000000');

@@ -214,3 +214,13 @@ describe('reachability warnings', () => {
     expect(reachabilityWarnings(asGame(near))).toEqual([]);
   });
 });
+
+describe('daily wheel', () => {
+  it('odds add up to 100% and the top prize is 500', async () => {
+    const { WHEEL, rollWheel } = await import('./shop');
+    expect(WHEEL.reduce((a, w) => a + w.odds, 0)).toBeCloseTo(100, 6);
+    expect(Math.max(...WHEEL.map((w) => w.gems))).toBe(500);
+    expect(rollWheel(0.9999)).toBe(500);
+    expect(rollWheel(0)).toBe(1);
+  });
+});

@@ -1,18 +1,37 @@
-import { useMemo, useState } from 'react';
-import { hostServer, nav, useAllGames, useOnline, type GameWithStats } from '../app';
+import { useEffect, useMemo, useState } from 'react';
+import { nav, useAllGames, useOnline, type GameWithStats } from '../app';
 import type { Profile } from '../backend/types';
+import type { GameDef } from '../game/types';
 import { CATEGORIES, MODE_INFO, STORY_CATEGORY, inCategory, type CategoryId } from '../game/types';
 import { publicRooms } from '../net/online';
 import { AvatarIcon, GameCard, Row } from '../ui/common';
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
+const catInfo = (id: CategoryId) => ALL_CATS.find((c) => c.id === id)!;
 
 export default function Home({ me }: { me: Profile }) {
   const { games, liked } = useAllGames();
   const onlineList = useOnline();
-  const [cat, setCat] = useState<CategoryId | null>(null);
+  const mine = me.interests.length ? me.interests : (['race', 'fight'] as CategoryId[]);
+  const [cat, setCat] = useState<CategoryId | 'all'>(mine[0]);
   const [q, setQ] = useState('');
   const [code, setCode] = useState('');
+  const [made, setMade] = useState<GameDef[]>([]);
+
+  // Build "made for you" games after the first paint so the page appears instantly.
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      void import('../game/generator').then(({ madeForYou }) => {
+        if (live) setMade(madeForYou(mine, me.id));
+      });
+    }, 30);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [me.id, mine.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const servers = publicRooms(onlineList).filter((s) => s.status !== 'results');
   const liveByGame = useMemo(() => {
     const m = new Map<string, number>();
@@ -20,21 +39,24 @@ export default function Home({ me }: { me: Profile }) {
     return m;
   }, [servers]);
   const friendsPlaying = onlineList.filter((o) => o.userId !== me.id && o.room);
-
+  const madeWithStats: GameWithStats[] = made.map((g) => ({ ...g, plays: 0, likes: 0 }));
+  const everything = [...madeWithStats, ...games];
   const search = q.trim().toLowerCase();
-  const filtered = games.filter((g) => (!cat || inCategory(g, cat)) && (!search || g.title.toLowerCase().includes(search) || g.description.toLowerCase().includes(search)));
-  const recommended = games.filter((g) => me.interests.some((i) => inCategory(g, i)));
-  const popular = [...games].sort((a, b) => b.plays + b.likes * 3 - (a.plays + a.likes * 3));
+  const inCat = (g: GameDef, c: CategoryId | 'all') => (c === 'all' ? mine.some((m) => inCategory(g, m)) : inCategory(g, c));
+  const shown = everything
+    .filter((g) => (search ? g.title.toLowerCase().includes(search) || g.description.toLowerCase().includes(search) : inCat(g, cat)))
+    .sort((a, b) => (liveByGame.get(b.id) ?? 0) - (liveByGame.get(a.id) ?? 0));
+  const others = ALL_CATS.filter((c) => !mine.includes(c.id));
+  const popular = [...games].filter((g) => mine.some((m) => inCategory(g, m))).sort((a, b) => b.plays + b.likes * 3 - (a.plays + a.likes * 3));
   const community = games.filter((g) => !g.builtin);
-  const stories = games.filter((g) => g.story.length > 0);
   const card = (g: GameWithStats) => <GameCard key={g.id} game={g} liked={liked.has(g.id)} live={liveByGame.get(g.id)} />;
 
   return (
     <div className="page home">
       <section className="hero">
         <div>
-          <h1>Hey {me.name}! What do you want to play?</h1>
-          <p className="muted">Pick a kind of game — or join a friend with a server code.</p>
+          <h1>Hey {me.name}! Ready to play?</h1>
+          <p className="muted">Your {mine.map((m) => catInfo(m).name.toLowerCase()).join(', ')} games are below — or join a friend with a server code.</p>
         </div>
         <form
           className="join-code"
@@ -49,82 +71,98 @@ export default function Home({ me }: { me: Profile }) {
         </form>
       </section>
 
-      <div className="cat-picker" role="tablist" aria-label="Kinds of game">
-        <button className={`cat ${cat === null ? 'on' : ''}`} onClick={() => setCat(null)}>
-          <span className="cat-icon">✨</span>
-          <span className="cat-name">Everything</span>
-        </button>
-        {ALL_CATS.map((c) => (
-          <button key={c.id} className={`cat ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(cat === c.id ? null : c.id)} title={c.blurb}>
-            <span className="cat-icon">{c.icon}</span>
-            <span className="cat-name">{c.name}</span>
-          </button>
-        ))}
-      </div>
+      <section className="for-you">
+        <div className="for-you-head">
+          <div className="cat-picker" role="tablist" aria-label="Your kinds of game">
+            {mine.map((id) => {
+              const c = catInfo(id);
+              return (
+                <button key={id} role="tab" aria-selected={cat === id} className={`cat mine ${cat === id ? 'on' : ''}`} onClick={() => setCat(id)}>
+                  <span className="cat-icon">{c.icon}</span>
+                  <span className="cat-name">{c.name}</span>
+                </button>
+              );
+            })}
+            {mine.length > 1 && (
+              <button role="tab" aria-selected={cat === 'all'} className={`cat mine ${cat === 'all' ? 'on' : ''}`} onClick={() => setCat('all')}>
+                <span className="cat-icon">✨</span>
+                <span className="cat-name">All mine</span>
+              </button>
+            )}
+          </div>
+          <input className="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 Search all games" aria-label="Search games" />
+        </div>
+        <div className="grid">
+          {shown.length ? shown.map(card) : made.length === 0 ? <div className="muted">Building your games…</div> : <p className="muted">No games match.</p>}
+        </div>
+      </section>
 
-      {(cat || search) ? (
-        <section className="row">
-          <div className="row-head">
-            <h2>{cat ? ALL_CATS.find((c) => c.id === cat)!.name : 'Search results'}</h2>
-            <input className="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search games" aria-label="Search games" />
-          </div>
-          <div className="grid">{filtered.length ? filtered.map(card) : <p className="muted">No games here yet — make one in the Studio!</p>}</div>
-        </section>
-      ) : (
-        <>
-          <div className="search-wrap">
-            <input className="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 Search games" aria-label="Search games" />
-          </div>
-          {friendsPlaying.length > 0 && (
-            <Row title="Friends playing now">
-              {friendsPlaying.map((f) => (
-                <button key={f.userId} className="friend-live" onClick={() => nav(`/room/${f.room!.code}`)}>
-                  <AvatarIcon avatar={f.avatar} size={44} />
-                  <span>
-                    <b>{f.name}</b>
-                    <span className="muted small">
-                      {MODE_INFO[f.room!.mode].icon} {f.room!.title}
-                    </span>
-                  </span>
-                  <span className="btn small primary">Join</span>
-                </button>
-              ))}
-            </Row>
-          )}
-          {servers.length > 0 && (
-            <Row title="🔴 Live servers">
-              {servers.map((s) => (
-                <button key={s.code} className="server-card" onClick={() => nav(`/room/${s.code}`)}>
-                  <b>
-                    {MODE_INFO[s.mode].icon} {s.title}
-                  </b>
-                  <span className="muted small">
-                    {s.hostName}’s server · {s.players} player{s.players === 1 ? '' : 's'} · {s.status === 'playing' ? 'in game' : 'in lobby'}
-                  </span>
-                  <span className="btn small primary">Join</span>
-                </button>
-              ))}
-            </Row>
-          )}
-          {recommended.length > 0 && <Row title="Picked for you">{recommended.map(card)}</Row>}
-          <Row title="📖 Story games">{stories.map(card)}</Row>
-          <Row title="🔥 Popular">{popular.map(card)}</Row>
-          {community.length > 0 && <Row title="New from the community">{community.map(card)}</Row>}
-          <section className="make-cta">
-            <div>
-              <h2>Make your own game</h2>
-              <p className="muted">Build a 3D world block by block, pick the game type, write a story, add weather — then publish it for everyone.</p>
-            </div>
-            <button className="btn primary big" onClick={() => nav('/studio/new')}>
-              🛠️ Open Studio
+      {friendsPlaying.length > 0 && (
+        <Row title="Friends playing now">
+          {friendsPlaying.map((f) => (
+            <button key={f.userId} className="friend-live" onClick={() => nav(`/room/${f.room!.code}`)}>
+              <AvatarIcon avatar={f.avatar} size={44} />
+              <span>
+                <b>{f.name}</b>
+                <span className="muted small">
+                  {MODE_INFO[f.room!.mode].icon} {f.room!.title}
+                </span>
+              </span>
+              <span className="btn small primary">Join</span>
             </button>
-          </section>
-        </>
+          ))}
+        </Row>
       )}
+      {servers.length > 0 && (
+        <Row title="🔴 Live servers">
+          {servers.map((s) => (
+            <button key={s.code} className="server-card" onClick={() => nav(`/room/${s.code}`)}>
+              <b>
+                {MODE_INFO[s.mode].icon} {s.title}
+              </b>
+              <span className="muted small">
+                {s.hostName}’s server · {s.players} player{s.players === 1 ? '' : 's'} · {s.status === 'playing' ? 'in game' : 'in lobby'}
+              </span>
+              <span className="btn small primary">Join</span>
+            </button>
+          ))}
+        </Row>
+      )}
+      {popular.length > 0 && <Row title="🔥 Popular in your games">{popular.map(card)}</Row>}
+      {community.length > 0 && <Row title="New from creators">{community.map(card)}</Row>}
+
+      <section className="row">
+        <div className="row-head">
+          <h2>Try something different</h2>
+        </div>
+        <div className="cat-picker">
+          {others.map((c) => (
+            <button
+              key={c.id}
+              className="cat"
+              onClick={() => {
+                setQ('');
+                setCat(c.id);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              title={c.blurb}
+            >
+              <span className="cat-icon">{c.icon}</span>
+              <span className="cat-name">{c.name}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="make-cta">
+        <div>
+          <h2>Make your own game</h2>
+          <p className="muted">Say or type your idea and we’ll build it — then publish it for everyone or keep it private.</p>
+        </div>
+        <button className="btn primary big" onClick={() => nav('/studio/new')}>
+          🛠️ Open Studio
+        </button>
+      </section>
     </div>
   );
-}
-
-export function quickHost(g: GameWithStats) {
-  hostServer(g, true);
 }
