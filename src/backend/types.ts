@@ -1,6 +1,6 @@
 import type { Avatar, Gender } from '../game/avatar';
 import type { CategoryId, GameDef } from '../game/types';
-import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
+import type { DailyDeal, GemPack, PlusPlan, ShopItem, Wallet } from '../game/shop';
 
 export interface Profile {
   id: string;
@@ -11,6 +11,8 @@ export interface Profile {
   /** Kinds of game this player said they like (asked at sign-up). */
   interests: CategoryId[];
   createdAt: number;
+  /** PlayForge Plus membership end (ms). Public so others see the gold tag. */
+  plusUntil?: number | null;
   /** Your own account details (only known for the signed-in player). */
   username?: string;
   gender?: Gender;
@@ -122,7 +124,10 @@ export interface Backend {
   shopItems(): Promise<ShopItem[]>;
   gemPacks(): Promise<GemPack[]>;
   /** Pay real money (Cashfree) for a gem pack/bundle or one item; opens the payment page. Online only. */
-  checkout?(target: { packId?: string; itemId?: string }, payer: { phone: string; email?: string }): Promise<void>;
+  checkout?(target: { packId?: string; itemId?: string; planId?: string }, payer: { phone: string; email?: string }): Promise<void>;
+  /** PlayForge Plus */
+  plusPlans(): Promise<PlusPlan[]>;
+  claimPlusGems(): Promise<Wallet>;
   /** After returning from the payment page: credits the purchase if it was paid. */
   confirmPayment?(orderId: string): Promise<string>;
 

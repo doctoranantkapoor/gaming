@@ -46,6 +46,7 @@ function toProfile(row: any, extra: Partial<Profile> = {}): Profile {
     avatar: row.avatar,
     interests: row.interests ?? [],
     friendCode: row.friend_code,
+    plusUntil: row.plus_until ? Date.parse(row.plus_until) : null,
     createdAt: Date.parse(row.created_at) || Date.now(),
   };
 }
@@ -485,7 +486,18 @@ export class SupabaseBackend implements Backend {
     return (data ?? []) as GemPack[];
   }
 
-  async checkout(target: { packId?: string; itemId?: string }, payer: { phone: string; email?: string }) {
+  async plusPlans() {
+    const { data } = await this.sb.from('plus_plans').select('*').order('days');
+    return (data ?? []) as import('../game/shop').PlusPlan[];
+  }
+
+  async claimPlusGems() {
+    const w = await this.rpc<Wallet>('claim_plus_gems', {});
+    this.emit();
+    return w;
+  }
+
+  async checkout(target: { packId?: string; itemId?: string; planId?: string }, payer: { phone: string; email?: string }) {
     const acc = this.account();
     if (!acc) throw new Error('Not signed in');
     const { data, error } = await this.sb.functions.invoke('create-checkout', {
@@ -519,6 +531,11 @@ export class SupabaseBackend implements Backend {
   async confirmPayment(orderId: string) {
     const { data, error } = await this.sb.functions.invoke('confirm-payment', { body: { orderId } });
     if (error) return 'unknown';
+    const me = this.account();
+    if (me) {
+      const row = await this.rpc('get_me', {}).catch(() => null);
+      if (row) this.storeProfile(toProfile(row, { gender: me.profile.gender, under13: me.profile.under13 }));
+    }
     this.emit();
     return String((data as { status?: string })?.status ?? 'unknown');
   }

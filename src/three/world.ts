@@ -239,11 +239,13 @@ export class CharacterView {
   private wings: THREE.Object3D[] = [];
   private cape: THREE.Mesh | null = null;
   private flames: THREE.Mesh[] = [];
+  private aura: THREE.Group | null = null;
 
   constructor(
     private avatar: Avatar,
     name: string,
     isMe: boolean,
+    plus = false,
   ) {
     this.bodyMat = new THREE.MeshStandardMaterial({ color: avatar.body, roughness: 0.45, metalness: 0.05 });
     this.faceCanvas.width = this.faceCanvas.height = 128;
@@ -254,7 +256,9 @@ export class CharacterView {
     else this.buildBlob(avatar);
     this.group.add(this.root);
 
-    const lbl = labelTexture(name, isMe ? 'rgba(92,60,220,0.85)' : 'rgba(10,8,24,0.66)', '#ffffff');
+    const lbl = plus
+      ? labelTexture(`⭐ ${name}`, 'rgba(255,196,0,0.92)', '#2a1a00')
+      : labelTexture(name, isMe ? 'rgba(92,60,220,0.85)' : 'rgba(10,8,24,0.66)', '#ffffff');
     this.nameSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: lbl.tex, depthWrite: false, toneMapped: false, color: '#d8d8d8' }));
     this.nameSprite.scale.set(0.34 * lbl.aspect, 0.34, 1);
     this.nameSprite.position.y = 2.2;
@@ -504,6 +508,30 @@ export class CharacterView {
         body.add(pivot);
         this.wings.push(pivot);
       }
+    } else if (back === 'aura') {
+      const aura = new THREE.Group();
+      const gold = new THREE.MeshStandardMaterial({ color: '#ffd24a', emissive: '#ffb300', emissiveIntensity: 2.2, transparent: true, opacity: 0.9 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.035, 10, 48), gold);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.05;
+      const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.02, 8, 40), gold);
+      ring2.rotation.x = Math.PI / 2;
+      ring2.position.y = 1.0;
+      const glow = new THREE.Mesh(
+        new THREE.CircleGeometry(0.6, 40),
+        new THREE.MeshBasicMaterial({ color: '#ffd24a', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }),
+      );
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.y = 0.04;
+      aura.add(ring, ring2, glow);
+      for (let i = 0; i < 6; i++) {
+        const sp = new THREE.Mesh(new THREE.OctahedronGeometry(0.05), gold);
+        const a = (i / 6) * Math.PI * 2;
+        sp.position.set(Math.cos(a) * 0.5, 0.3 + (i % 3) * 0.45, Math.sin(a) * 0.5);
+        aura.add(sp);
+      }
+      this.aura = aura;
+      this.root.add(aura);
     } else if (back === 'jetpack') {
       const metal = new THREE.MeshStandardMaterial({ color: '#b0b8c1', metalness: 0.8, roughness: 0.3 });
       for (const sd of [-1, 1]) {
@@ -565,6 +593,12 @@ export class CharacterView {
     const flap = p.onGround ? 0.25 + Math.sin(time * 2) * 0.12 : 0.2 + Math.sin(time * 14) * 0.6;
     this.wings.forEach((w, i) => (w.rotation.y = (i === 0 ? 1 : -1) * (0.55 - flap)));
     if (this.cape) this.cape.rotation.x = 0.12 + Math.min(1.1, p.speed * 0.12) + (p.onGround ? 0 : 0.4) + Math.sin(time * 6) * 0.04;
+    if (this.aura) {
+      this.aura.rotation.y = time * 1.4;
+      this.aura.children.forEach((c, i) => {
+        if (i >= 3) c.position.y = 0.3 + ((i % 3) * 0.45 + time * 0.4 + i * 0.13) % 1.4;
+      });
+    }
     for (const f of this.flames) {
       f.visible = !p.onGround || p.speed > 0.5;
       f.scale.set(1, (p.onGround ? 0.6 : 1.3) + Math.random() * 0.3, 1);
@@ -932,7 +966,7 @@ export class WorldView {
     if (this.ownsRenderer) {
       this.composer = new EffectComposer(r);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), quality === 'high' ? 0.55 : 0.35, 0.5, 0.82);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), quality === 'high' ? 0.5 : 0.32, 0.45, 0.95);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
@@ -1191,10 +1225,10 @@ export class WorldView {
   }
 
   /** Character management: callers add/update/remove by id. */
-  ensureCharacter(id: string, avatar: Avatar, name: string, isMe: boolean): CharacterView {
+  ensureCharacter(id: string, avatar: Avatar, name: string, isMe: boolean, plus = false): CharacterView {
     let c = this.characters.get(id);
     if (!c) {
-      c = new CharacterView(avatar, name, isMe);
+      c = new CharacterView(avatar, name, isMe, plus);
       this.characters.set(id, c);
       this.dynGroup.add(c.group);
     }

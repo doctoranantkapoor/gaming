@@ -439,7 +439,7 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
       if (body) {
         seen.add(myPid);
         const me = r.roster[myPid] ?? { name: 'You', avatar: snap.me.avatar };
-        world.ensureCharacter(myPid, me.avatar, me.name, true).update(
+        world.ensureCharacter(myPid, me.avatar, me.name, true, !!(me as { plus?: boolean }).plus).update(
           {
             x: body.x,
             y: body.y,
@@ -466,7 +466,7 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
         const prev = remoteSpeed.get(pid) ?? { x: rem.dx, z: rem.dz };
         const sp = Math.hypot(rem.dx - prev.x, rem.dz - prev.z) / Math.max(dt, 1e-3);
         remoteSpeed.set(pid, { x: rem.dx, z: rem.dz });
-        world.ensureCharacter(pid, who.avatar, who.name, false).update(
+        world.ensureCharacter(pid, who.avatar, who.name, false, !!who.plus).update(
           {
             x: rem.dx,
             y: rem.dy,

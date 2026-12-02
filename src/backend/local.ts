@@ -1,5 +1,5 @@
 import type { GameDef } from '../game/types';
-import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, localDailyDeal, rollWheel, type Wallet } from '../game/shop';
+import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, PLUS_PLANS, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, localDailyDeal, rollWheel, type Wallet } from '../game/shop';
 import type { Backend, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
@@ -657,6 +657,15 @@ export class LocalBackend implements Backend {
 
   async shopItems() {
     return SHOP_ITEMS;
+  }
+
+  /** Plus needs real payments, so it's online only; offline there are no members. */
+  async plusPlans() {
+    return PLUS_PLANS;
+  }
+
+  async claimPlusGems() {
+    return this.wallet();
   }
 
   async gemPacks() {

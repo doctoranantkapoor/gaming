@@ -1,4 +1,4 @@
-// Starts a Cashfree payment for a PlayForge gem pack, bundle or single avatar item.
+// Starts a Cashfree payment for a PlayForge gem pack, bundle, single avatar item or PlayForge Plus pass.
 // Secrets (Supabase dashboard → Edge Functions → Secrets):
 //   CASHFREE_APP_ID, CASHFREE_SECRET_KEY, CASHFREE_ENV = "production" (or "sandbox" for testing)
 import postgres from 'npm:postgres@3.4.5';
@@ -21,14 +21,15 @@ Deno.serve(async (req) => {
   const mode = Deno.env.get('CASHFREE_ENV') === 'production' ? 'production' : 'sandbox';
   const api = mode === 'production' ? 'https://api.cashfree.com' : 'https://sandbox.cashfree.com';
 
-  let input: { userId?: string; secret?: string; packId?: string; itemId?: string; phone?: string; email?: string; returnUrl?: string };
+  let input: { userId?: string; secret?: string; packId?: string; itemId?: string; planId?: string; phone?: string; email?: string; returnUrl?: string };
   try {
     input = await req.json();
   } catch {
     return json({ error: 'bad_request' }, 400);
   }
-  const { userId, packId, itemId, phone, email, returnUrl } = input;
-  if (!userId || !UUID.test(userId) || typeof input.secret !== 'string' || (typeof packId !== 'string' && typeof itemId !== 'string')) return json({ error: 'bad_request' }, 400);
+  const { userId, packId, itemId, planId, phone, email, returnUrl } = input;
+  const chosen = [packId, itemId, planId].filter((x) => typeof x === 'string').length;
+  if (!userId || !UUID.test(userId) || typeof input.secret !== 'string' || chosen !== 1) return json({ error: 'bad_request' }, 400);
   const digits = String(phone ?? '').replace(/\D/g, '').slice(-10);
   if (!/^[6-9]\d{9}$/.test(digits)) return json({ error: 'bad_phone' }, 400);
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: 'bad_email' }, 400);
@@ -48,7 +49,12 @@ Deno.serve(async (req) => {
 
   let name: string;
   let amount: number;
-  if (typeof itemId === 'string') {
+  if (typeof planId === 'string') {
+    const [plan] = await sql`select name, price_inr from public.plus_plans where id = ${planId}`;
+    if (!plan) return json({ error: 'not_available' }, 400);
+    name = plan.name;
+    amount = plan.price_inr;
+  } else if (typeof itemId === 'string') {
     const [{ ok }] = await sql`select app_private.can_buy_item(${userId}::uuid, ${itemId}) as ok`;
     if (!ok) return json({ error: 'not_available' }, 400);
     const [item] = await sql`select name, price_inr from public.shop_items where id = ${itemId}`;
@@ -64,8 +70,8 @@ Deno.serve(async (req) => {
   if (!amount) return json({ error: 'not_available' }, 400);
 
   const orderId = `pf_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
-  await sql`insert into app_private.payment_orders (order_id, user_id, pack_id, item_id, amount_inr)
-            values (${orderId}, ${userId}::uuid, ${itemId ? null : packId}, ${itemId ?? null}, ${amount})`;
+  await sql`insert into app_private.payment_orders (order_id, user_id, pack_id, item_id, plan_id, amount_inr)
+            values (${orderId}, ${userId}::uuid, ${packId ?? null}, ${itemId ?? null}, ${planId ?? null}, ${amount})`;
   const base = `${site.origin}${site.pathname}`;
   const res = await fetch(`${api}/pg/orders`, {
     method: 'POST',
@@ -77,7 +83,7 @@ Deno.serve(async (req) => {
       order_note: `PlayForge ${name}`,
       customer_details: { customer_id: userId.replace(/-/g, ''), customer_phone: digits, ...(email ? { customer_email: email } : {}) },
       order_meta: {
-        return_url: `${base}?order_id={order_id}#/shop`,
+        return_url: `${base}?order_id={order_id}#/${planId ? 'plus' : 'shop'}`,
         notify_url: `${Deno.env.get('SUPABASE_URL')}/functions/v1/cashfree-webhook`,
       },
     }),

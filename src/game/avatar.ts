@@ -10,7 +10,7 @@ export type HatId = 'none' | 'cap' | 'crown' | 'cat' | 'bow' | 'wizard' | 'halo'
 export type HairId = 'short' | 'long' | 'spiky' | 'ponytail' | 'afro' | 'bun' | 'bald';
 /** Body figures. 'boy'/'girl' are the free starting figure (set by the account's gender); the rest are bought. */
 export type FigureId = 'boy' | 'girl' | 'robot' | 'knight' | 'ninja' | 'astronaut' | 'hero' | 'elf';
-export type BackId = 'none' | 'cape' | 'angel' | 'dragon' | 'jetpack';
+export type BackId = 'none' | 'cape' | 'angel' | 'dragon' | 'jetpack' | 'aura';
 export type ToolId = 'none' | 'sword' | 'wand' | 'hammer' | 'guitar';
 export type Gender = 'boy' | 'girl';
 
@@ -30,6 +30,7 @@ export const BACKS: { id: BackId; name: string; icon: string }[] = [
   { id: 'angel', name: 'Angel wings', icon: '🪽' },
   { id: 'dragon', name: 'Dragon wings', icon: '🐉' },
   { id: 'jetpack', name: 'Jetpack', icon: '🚀' },
+  { id: 'aura', name: 'Plus Aura', icon: '✨' },
 ];
 export const TOOLS: { id: ToolId; name: string; icon: string }[] = [
   { id: 'none', name: 'Nothing', icon: '—' },
@@ -183,6 +184,15 @@ function drawHumanBust(ctx: CanvasRenderingContext2D, a0: Avatar, x: number, y: 
   } else if (back === 'cape') {
     ctx.fillStyle = fig === 'hero' ? '#e63946' : a.hatColor;
     rr(ctx, x + s * 0.02, y + s * 0.74, s * 0.96, s * 0.6, s * 0.2);
+    ctx.fill();
+  } else if (back === 'aura') {
+    const g = ctx.createRadialGradient(x + s * 0.5, y + s * 0.5, s * 0.2, x + s * 0.5, y + s * 0.5, s * 0.62);
+    g.addColorStop(0, 'rgba(255,210,74,0)');
+    g.addColorStop(0.7, 'rgba(255,196,0,0.55)');
+    g.addColorStop(1, 'rgba(255,196,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x + s * 0.5, y + s * 0.5, s * 0.62, 0, Math.PI * 2);
     ctx.fill();
   } else if (back === 'jetpack') {
     ctx.fillStyle = '#b0b8c1';

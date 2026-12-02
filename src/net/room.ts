@@ -25,6 +25,7 @@ export interface RoomPlayer {
   avatar: Avatar;
   joinedAt: number;
   host: boolean;
+  plus?: boolean;
 }
 
 export type RoomStatus = 'lobby' | 'playing' | 'results';
@@ -42,6 +43,7 @@ export interface RosterEntry {
   userId: string;
   name: string;
   avatar: Avatar;
+  plus?: boolean;
 }
 
 export interface Round {
@@ -395,7 +397,7 @@ export class RoomClient {
 
   private presenceState() {
     const me = this.opts.me;
-    return { pid: this.pid, userId: me.id, name: me.name, avatar: me.avatar, joinedAt: this.joinedAt, host: this.claimHost };
+    return { pid: this.pid, userId: me.id, name: me.name, avatar: me.avatar, joinedAt: this.joinedAt, host: this.claimHost, plus: !!me.plusUntil && me.plusUntil > Date.now() };
   }
 
   players(): RoomPlayer[] {
@@ -613,7 +615,7 @@ export class RoomClient {
       id: uid(8),
       game,
       participants,
-      roster: Object.fromEntries(players.map((p) => [p.pid, { userId: p.userId, name: p.name, avatar: p.avatar }])),
+      roster: Object.fromEntries(players.map((p) => [p.pid, { userId: p.userId, name: p.name, avatar: p.avatar, plus: !!p.plus }])),
       spawnOf: Object.fromEntries(participants.map((pid, i) => [pid, spawnOrder.length ? spawnOrder[i % spawnOrder.length] : 0])),
       countdownMs: countdown,
       storyMs,

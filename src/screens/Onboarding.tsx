@@ -161,11 +161,23 @@ export function AvatarBuilder({ value, onChange, name = '', gender }: { value: A
           {BACKS.map((x) => {
             const isLocked = locked(`back:${x.id}`);
             const price = itemPrice(`back:${x.id}`);
+            const plusOnly = x.id === 'aura';
             return (
-              <button type="button" key={x.id} className={`opt text ${(value.back ?? 'none') === x.id ? 'on' : ''} ${isLocked ? 'locked' : ''}`} onClick={() => (isLocked ? lockedToast(x.name, price) : set({ back: x.id }))}>
+              <button
+                type="button"
+                key={x.id}
+                className={`opt text ${(value.back ?? 'none') === x.id ? 'on' : ''} ${isLocked ? 'locked' : ''}`}
+                onClick={() =>
+                  isLocked
+                    ? plusOnly
+                      ? toast('✨ The Plus Aura is for PlayForge Plus members', signedIn ? { label: 'Get Plus', run: () => nav('/plus') } : undefined)
+                      : lockedToast(x.name, price)
+                    : set({ back: x.id })
+                }
+              >
                 <span className="fig-emoji">{x.icon}</span>
                 <span>{x.name}</span>
-                {isLocked && <LockedBadge price={price} />}
+                {isLocked && (plusOnly ? <span className="lock plus">⭐ Plus</span> : <LockedBadge price={price} />)}
               </button>
             );
           })}

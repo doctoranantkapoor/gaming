@@ -5,6 +5,42 @@ export interface ShopItem {
   name: string;
   kind: ItemKind;
   price: number;
+  /** Free for PlayForge Plus members only. */
+  plus_only?: boolean;
+}
+
+/* ---------------- PlayForge Plus ---------------- */
+
+export interface PlusPlan {
+  id: string;
+  name: string;
+  days: number;
+  price_inr: number;
+  monthly_gems: number;
+}
+
+export const PLUS_PLANS: PlusPlan[] = [
+  { id: 'plus-1m', name: 'Plus · 1 month', days: 30, price_inr: 149, monthly_gems: 450 },
+  { id: 'plus-3m', name: 'Plus · 3 months', days: 90, price_inr: 399, monthly_gems: 450 },
+  { id: 'plus-12m', name: 'Plus · 12 months', days: 365, price_inr: 1299, monthly_gems: 450 },
+];
+
+export const PLUS_PERKS: { icon: string; title: string; text: string }[] = [
+  { icon: '💎', title: '450 Gems every month', text: 'Claim them each month you’re a member.' },
+  { icon: '🏷️', title: '10% off everything', text: 'Every item in the Gem Shop and every game pass.' },
+  { icon: '🎡', title: '2 free spins a day', text: 'Double your chances at the 500 Gem jackpot.' },
+  { icon: '🎁', title: 'Double daily reward', text: '10 free Gems a day instead of 5.' },
+  { icon: '✨', title: 'Exclusive Plus Aura', text: 'A golden aura only members can wear.' },
+  { icon: '⭐', title: 'Gold PLUS name tag', text: 'Everyone sees you’re Plus in every game.' },
+];
+
+export function isPlus(w: Wallet | null | undefined, now = Date.now()): boolean {
+  return !!w?.plusUntil && w.plusUntil > now;
+}
+
+/** Gem price after the member discount (matches the server: 10% off, rounded down). */
+export function memberPrice(price: number, plus: boolean): number {
+  return plus ? Math.floor(price * 0.9) : price;
 }
 
 export interface GemPack {
@@ -23,6 +59,10 @@ export interface Wallet {
   gems: number;
   canClaimDaily: boolean;
   canSpin: boolean;
+  spinsLeft?: number;
+  /** PlayForge Plus membership end (ms), if ever a member. */
+  plusUntil?: number | null;
+  canClaimPlus?: boolean;
   roundsRewardedToday: number;
   owned: string[];
   boughtPacks?: string[];
@@ -82,6 +122,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: 'figure:astronaut', name: 'Astronaut', kind: 'figure', price: 1200 },
   { id: 'figure:hero', name: 'Superhero', kind: 'figure', price: 1500 },
   { id: 'back:none', name: 'Nothing', kind: 'back', price: 0 },
+  { id: 'back:aura', name: 'Plus Aura', kind: 'back', price: 0, plus_only: true },
   { id: 'back:cape', name: 'Hero cape', kind: 'back', price: 250 },
   { id: 'back:angel', name: 'Angel wings', kind: 'back', price: 900 },
   { id: 'back:jetpack', name: 'Jetpack', kind: 'back', price: 1100 },
@@ -132,6 +173,7 @@ export function itemPrice(id: string): number {
 }
 
 export function ownsItem(w: Wallet | null, id: string): boolean {
+  if (SHOP_ITEMS.find((i) => i.id === id)?.plus_only) return isPlus(w);
   return itemPrice(id) === 0 || !!w?.owned.includes(id);
 }
 

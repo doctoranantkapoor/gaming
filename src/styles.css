@@ -2680,3 +2680,163 @@ select {
   padding: 8px 12px;
   margin-bottom: 10px;
 }
+
+/* ---------- PlayForge Plus ---------- */
+.plus-pill {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-weight: 900;
+  font-size: 14px;
+  color: #2a1a00;
+  background: linear-gradient(135deg, #ffe27a, #ffb300);
+  box-shadow: 0 4px 18px #ffb30055, inset 0 1px 0 #fff8;
+  white-space: nowrap;
+}
+.plus-pill.member {
+  background: linear-gradient(135deg, #ffd24a, #ff9f1c);
+}
+.plus-pill:hover {
+  filter: brightness(1.08);
+}
+@media (max-width: 720px) {
+  .plus-pill {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+}
+.tag.plus {
+  background: linear-gradient(90deg, #ffe27a, #ffb300);
+  color: #2a1a00;
+  font-weight: 900;
+}
+.lock.plus {
+  background: linear-gradient(90deg, #ffe27a, #ffb300) !important;
+  color: #2a1a00;
+}
+.plus-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 0 4px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  border: 1px solid #ffd24a88;
+  background: linear-gradient(120deg, #3a2a00, #6b4a00 40%, #2a1650);
+  color: #fff;
+  text-align: left;
+  box-shadow: 0 12px 34px #ffb30022;
+}
+.plus-banner:hover {
+  border-color: #ffd24a;
+}
+.plus-star {
+  font-size: 34px;
+  filter: drop-shadow(0 0 10px #ffd24a);
+}
+.plus-banner-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.plus-banner-text span {
+  font-size: 13px;
+  opacity: 0.85;
+}
+.plus-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  padding: 26px;
+  border-radius: 28px;
+  background: radial-gradient(600px 300px at 80% 20%, #ffd24a44, transparent 70%), linear-gradient(135deg, #2a1a00, #5a3d00 45%, #2a1650);
+  border: 1px solid #ffd24a66;
+  box-shadow: 0 24px 70px #ffb30022;
+}
+@media (max-width: 760px) {
+  .plus-hero {
+    grid-template-columns: 1fr;
+    text-align: center;
+    justify-items: center;
+  }
+}
+.plus-kicker {
+  display: inline-block;
+  font-weight: 900;
+  color: #2a1a00;
+  background: linear-gradient(90deg, #ffe27a, #ffb300);
+  border-radius: 999px;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+}
+.plus-hero h1 {
+  font-size: clamp(28px, 5vw, 46px);
+  line-height: 1.05;
+}
+.plus-hero-art {
+  display: grid;
+  place-items: center;
+}
+.claim-plus {
+  background: linear-gradient(135deg, #ffe27a, #ffb300) !important;
+  color: #2a1a00 !important;
+  margin-top: 8px;
+}
+.perk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.perk {
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--panel2), var(--panel));
+  border: 1px solid #ffd24a33;
+}
+.perk-icon {
+  font-size: 30px;
+}
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px;
+  margin: 12px 0;
+}
+.plan-card {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 24px 16px 18px;
+  border-radius: 22px;
+  border: 1px solid #ffd24a55;
+  background: linear-gradient(180deg, #2b2050, #17122f);
+  color: #fff;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.plan-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 16px 40px #ffb30033;
+}
+.plan-card.best {
+  border: 2px solid #ffd24a;
+  background: radial-gradient(circle at 50% 0%, #ffd24a33, transparent 70%), linear-gradient(180deg, #3a2a10, #1b1530);
+}
+.plan-length {
+  font-weight: 900;
+  font-size: 18px;
+}
+.plan-price {
+  font-size: 34px;
+  font-weight: 900;
+  color: #ffd24a;
+}
+.plan-gems {
+  font-size: 13px;
+  opacity: 0.9;
+}

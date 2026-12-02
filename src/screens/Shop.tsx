@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { backend, toast, useWallet } from '../app';
+import { backend, nav, toast, useWallet } from '../app';
 import type { Profile } from '../backend/types';
 import { feel } from '../game/fx';
 import { sfx } from '../game/sfx';
 import { BACKS, FIGURES, TOOLS, type Avatar } from '../game/avatar';
 import { lazy, Suspense } from 'react';
-import { DAILY_GEMS, MAX_ROUNDS_REWARDED, ROUND_GEMS, SHOP_ITEMS, WHEEL, formatINR, formatPrice, itemPriceInr, type DailyDeal, type GemPack, type ItemKind } from '../game/shop';
+import {
+  DAILY_GEMS, MAX_ROUNDS_REWARDED, ROUND_GEMS, SHOP_ITEMS, WHEEL, formatINR, formatPrice, isPlus, itemPriceInr, memberPrice,
+  type DailyDeal, type GemPack, type ItemKind, type PlusPlan, type Wallet,
+} from '../game/shop';
 
 const AvatarPreview3D = lazy(() => import('../ui/AvatarPreview3D'));
 
@@ -31,7 +34,8 @@ function itemIcon(id: string) {
   return list?.find((x) => x.id === v)?.icon ?? null;
 }
 
-function Catalog({ me, owned, gems, deal, onBuyGems, onBuyMoney }: {
+function Catalog({ me, owned, gems, deal, onBuyGems, onBuyMoney, wallet }: {
+  wallet: Wallet | null;
   me: Profile;
   owned: Set<string>;
   gems: number;
@@ -41,12 +45,13 @@ function Catalog({ me, owned, gems, deal, onBuyGems, onBuyMoney }: {
 }) {
   const [kind, setKind] = useState<ItemKind>('figure');
   const items = SHOP_ITEMS.filter((i) => i.kind === kind && i.price > 0);
+  const plus = isPlus(wallet);
   const [sel, setSel] = useState<string>(items[0]?.id ?? '');
   useEffect(() => {
     setSel(SHOP_ITEMS.find((i) => i.kind === kind && i.price > 0)?.id ?? '');
   }, [kind]);
   const item = SHOP_ITEMS.find((i) => i.id === sel);
-  const price = item ? (deal?.itemId === item.id ? deal.dealPrice : item.price) : 0;
+  const price = item ? memberPrice(deal?.itemId === item.id ? deal.dealPrice : item.price, plus) : 0;
   const preview = item ? itemOn(me.avatar, item.id) : me.avatar;
   return (
     <section className="row catalog">
@@ -96,7 +101,7 @@ function Catalog({ me, owned, gems, deal, onBuyGems, onBuyMoney }: {
                   {isDeal && <span className="deal-tag">-30%</span>}
                 </div>
                 <b>{it.name}</b>
-                {owned.has(it.id) ? <span className="owned-tag">Owned ✓</span> : <Gem n={isDeal ? deal!.dealPrice : it.price} />}
+                {owned.has(it.id) ? <span className="owned-tag">Owned ✓</span> : <Gem n={memberPrice(isDeal ? deal!.dealPrice : it.price, plus)} />}
               </button>
             );
           })}
@@ -164,7 +169,7 @@ export default function Shop({ me }: { me: Profile }) {
     await backend.claimDaily();
     sfx.coin();
     feel.coin();
-    toast(`+${DAILY_GEMS} 💎 daily reward!`);
+    toast(`+${isPlus(wallet) ? DAILY_GEMS * 2 : DAILY_GEMS} 💎 daily reward!`);
     refresh();
   };
 
@@ -192,6 +197,8 @@ export default function Shop({ me }: { me: Profile }) {
             </button>
           </div>
           <SpinWheel canSpin={!!wallet?.canSpin} onDone={refresh} />
+          {wallet?.canSpin && (wallet.spinsLeft ?? 1) > 1 && <p className="muted small center-text">⭐ Plus: {wallet.spinsLeft} spins left today</p>}
+          {!isPlus(wallet) && <p className="muted small center-text">⭐ Plus members get 2 spins every day</p>}
         </section>
 
         <div className="shop-side">
@@ -199,17 +206,18 @@ export default function Shop({ me }: { me: Profile }) {
           <section className="panel daily">
             <h2>🎁 Daily reward</h2>
             <p className="muted small">
-              Come back every day for {DAILY_GEMS} free Gems. Each round you play earns {ROUND_GEMS} Gem (up to {MAX_ROUNDS_REWARDED} a day) —{' '}
+              Come back every day for {isPlus(wallet) ? DAILY_GEMS * 2 : DAILY_GEMS} free Gems{isPlus(wallet) ? ' (Plus double reward ⭐)' : ''}. Each round you play earns {ROUND_GEMS} Gem (up to {MAX_ROUNDS_REWARDED} a day) —{' '}
               {wallet?.roundsRewardedToday ?? 0}/{MAX_ROUNDS_REWARDED} today.
             </p>
             <button className="btn primary" disabled={!wallet?.canClaimDaily} onClick={claim}>
-              {wallet?.canClaimDaily ? `Claim ${DAILY_GEMS} 💎` : 'Claimed today ✓'}
+              {wallet?.canClaimDaily ? `Claim ${isPlus(wallet) ? DAILY_GEMS * 2 : DAILY_GEMS} 💎` : 'Claimed today ✓'}
             </button>
           </section>
         </div>
       </div>
 
-      <Catalog me={me} owned={owned} gems={wallet?.gems ?? 0} deal={deal} onBuyGems={buyItem} onBuyMoney={(id) => setBuyingItem(id)} />
+      <PlusBanner wallet={wallet} />
+      <Catalog me={me} wallet={wallet} owned={owned} gems={wallet?.gems ?? 0} deal={deal} onBuyGems={buyItem} onBuyMoney={(id) => setBuyingItem(id)} />
 
       <InviteCard code={me.friendCode} />
       <section className="row">
@@ -400,10 +408,10 @@ function SpinWheel({ canSpin, onDone }: { canSpin: boolean; onDone: () => void }
   );
 }
 
-function PayModal({ pack, itemId, onClose }: { pack?: GemPack; itemId?: string; onClose: () => void }) {
+export function PayModal({ pack, itemId, plan, onClose }: { pack?: GemPack; itemId?: string; plan?: PlusPlan; onClose: () => void }) {
   const item = itemId ? SHOP_ITEMS.find((i) => i.id === itemId) : undefined;
-  const label = pack ? pack.name ?? `${pack.gems} Gems` : item?.name ?? '';
-  const rupees = pack ? pack.price_inr ?? 0 : itemPriceInr(item?.price ?? 0);
+  const label = plan ? `PlayForge ${plan.name}` : pack ? pack.name ?? `${pack.gems} Gems` : item?.name ?? '';
+  const rupees = plan ? plan.price_inr : pack ? pack.price_inr ?? 0 : itemPriceInr(item?.price ?? 0);
   const [phone, setPhone] = useState(() => {
     try {
       return localStorage.getItem('pf:payPhone') ?? '';
@@ -427,7 +435,7 @@ function PayModal({ pack, itemId, onClose }: { pack?: GemPack; itemId?: string; 
       /* ignore */
     }
     try {
-      await backend.checkout(pack ? { packId: pack.id } : { itemId }, { phone: digits, email: email.trim() || undefined });
+      await backend.checkout(plan ? { planId: plan.id } : pack ? { packId: pack.id } : { itemId }, { phone: digits, email: email.trim() || undefined });
     } catch (e) {
       const code = (e as Error).message;
       setError(
@@ -455,7 +463,7 @@ function PayModal({ pack, itemId, onClose }: { pack?: GemPack; itemId?: string; 
         }}
       >
         <div className="checkout-pack">
-          {pack ? <Gem n={pack.gems} big /> : <span className="fig-emoji big">{itemIcon(itemId!) ?? '🛍️'}</span>}
+          {plan ? <span className="fig-emoji big">⭐</span> : pack ? <Gem n={pack.gems} big /> : <span className="fig-emoji big">{itemIcon(itemId!) ?? '🛍️'}</span>}
           <span className="checkout-what">
             <b>{label}</b>
             {pack?.items?.length ? <span className="muted small">+ {pack.items.map((x) => SHOP_ITEMS.find((s) => s.id === x)?.name ?? x).join(' + ')}</span> : null}
@@ -480,5 +488,19 @@ function PayModal({ pack, itemId, onClose }: { pack?: GemPack; itemId?: string; 
         <p className="muted small pay-note">🔒 Secure payment by Cashfree · UPI, cards, netbanking & wallets. Gems can only be used in PlayForge.</p>
       </form>
     </Modal>
+  );
+}
+
+function PlusBanner({ wallet }: { wallet: Wallet | null }) {
+  const member = isPlus(wallet);
+  return (
+    <button className={`plus-banner ${member ? 'member' : ''}`} onClick={() => nav('/plus')}>
+      <span className="plus-star">⭐</span>
+      <span className="plus-banner-text">
+        <b>{member ? 'You’re PlayForge Plus' : 'Get PlayForge Plus'}</b>
+        <span>{member ? '10% off is already applied to these prices.' : '450 Gems every month · 10% off · 2 daily spins · golden Aura — from ₹149'}</span>
+      </span>
+      <span className="btn small">{member ? 'Manage' : 'See Plus'}</span>
+    </button>
   );
 }

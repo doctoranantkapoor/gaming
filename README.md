@@ -33,3 +33,11 @@ npm run dev
   - `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_ENV` = `production` (or `sandbox` to test)
   - In the Cashfree dashboard, add webhook URL `https://<project>.supabase.co/functions/v1/cashfree-webhook`.
 - **Invite & earn:** `?ref=<friend code>` links give the new player and the inviter 50 Gems each (capped).
+
+## PlayForge Plus
+
+Prepaid membership passes (no surprise auto-renewal): 1 month ₹149, 3 months ₹399, 12 months ₹1,299 (`public.plus_plans`).
+Members get 450 Gems every 30 days (claimed on the Plus page), 10% off Gem Shop items and game passes, 2 daily spins,
+double daily reward, the exclusive Plus Aura and a gold PLUS name tag. All perks are enforced on the server
+(`is_plus`, `claim_plus_gems`, `buy_item`, `buy_pass`, `spin_wheel`, `avatar_allowed`); paying for a plan goes through the same
+Cashfree checkout and `fulfil_order` extends `profiles.plus_until`.

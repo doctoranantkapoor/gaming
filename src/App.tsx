@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { backend, dismissToast, nav, online, toast, useMe, useRoute, useToasts, useWallet } from './app';
+import { isPlus } from './game/shop';
 import type { Profile } from './backend/types';
 import { sfx } from './game/sfx';
 import Friends from './screens/Friends';
@@ -10,6 +11,7 @@ import Onboarding from './screens/Onboarding';
 import ProfileScreen from './screens/Profile';
 const Room = lazy(() => import('./screens/Room'));
 const Shop = lazy(() => import('./screens/Shop'));
+const Plus = lazy(() => import('./screens/Plus'));
 import { Gem } from './ui/Gem';
 const Studio = lazy(() => import('./screens/Studio'));
 import { AvatarIcon } from './ui/common';
@@ -108,6 +110,8 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
       return <ProfileScreen me={me} />;
     case 'shop':
       return <Shop me={me} />;
+    case 'plus':
+      return <Plus me={me} />;
     default:
       return <Home me={me} />;
   }
@@ -144,6 +148,7 @@ function TopBar({ me, page }: { me: Profile; page: string }) {
         ))}
       </nav>
       <div className="top-right">
+        <PlusButton />
         <GemPill />
         {installEvt && (
           <button className="btn small" onClick={() => installEvt.prompt()}>
@@ -190,5 +195,32 @@ function Loading() {
         <span className="muted small">Loading…</span>
       </div>
     </div>
+  );
+}
+
+/** Gold Plus button: an upsell for non-members, a badge for members. Also reminds members before Plus runs out. */
+function PlusButton() {
+  const { wallet } = useWallet();
+  const member = isPlus(wallet);
+  useEffect(() => {
+    if (!member || !wallet?.plusUntil) return;
+    const days = Math.ceil((wallet.plusUntil - Date.now()) / 86400000);
+    const key = `pf:plusReminder:${new Date().toDateString()}`;
+    try {
+      if (days <= 3 && !localStorage.getItem(key)) {
+        localStorage.setItem(key, '1');
+        toast(`⭐ Your Plus ends in ${days} day${days === 1 ? '' : 's'} — keep your perks`, { label: 'Renew', run: () => nav('/plus') });
+      }
+    } catch {
+      /* storage blocked */
+    }
+  }, [member, wallet?.plusUntil]);
+  useEffect(() => {
+    if (wallet?.canClaimPlus) toast('⭐ Your 450 monthly Plus Gems are ready!', { label: 'Claim', run: () => nav('/plus') });
+  }, [wallet?.canClaimPlus]);
+  return (
+    <button className={`plus-pill ${member ? 'member' : ''}`} onClick={() => nav('/plus')} aria-label="PlayForge Plus">
+      ⭐ {member ? 'Plus' : 'Get Plus'}
+    </button>
   );
 }

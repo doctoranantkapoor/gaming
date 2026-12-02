@@ -196,6 +196,7 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
                 <AvatarIcon avatar={p.avatar} size={38} />
                 <span className="name">
                   {p.name}
+                  {p.plus && <span className="tag plus">⭐ PLUS</span>}
                   {p.pid === client.pid && <span className="tag">you</span>}
                   {p.pid === snap.hostPid && <span className="tag host">host</span>}
                 </span>
