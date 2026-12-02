@@ -2840,3 +2840,42 @@ select {
   font-size: 13px;
   opacity: 0.9;
 }
+
+/* Links to the public Prices / Contact / Terms / Refunds / Privacy pages */
+.site-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.site-links a {
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.site-links a:hover,
+.site-links a:focus-visible {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.site-links.ob-links {
+  justify-content: center;
+  margin-top: 18px;
+  position: relative;
+  z-index: 1;
+}
+.site-links.ob-links a {
+  background: transparent;
+  border-color: transparent;
+  padding: 4px 8px;
+}
+.welcome-free {
+  margin: 12px 0 0;
+}
+.pay-note a {
+  color: var(--accent2);
+}

@@ -5,6 +5,7 @@ import type { Profile as P } from '../backend/types';
 import { disableTilt, enableTilt, getSettings, onSettings, setSettings } from '../game/fx';
 import { isMuted, setMuted } from '../game/sfx';
 import { AvatarBuilder, InterestPicker } from './Onboarding';
+import { SiteLinks } from '../ui/SiteLinks';
 
 export default function Profile({ me }: { me: P }) {
   const [avatar, setAvatar] = useState(me.avatar);
@@ -160,6 +161,12 @@ export default function Profile({ me }: { me: P }) {
             + Add another account
           </button>
         </div>
+      </div>
+
+      <div className="panel">
+        <h2>Help & policies</h2>
+        <p className="muted small">Questions or a problem with a payment? We’re here to help.</p>
+        <SiteLinks />
       </div>
     </div>
   );

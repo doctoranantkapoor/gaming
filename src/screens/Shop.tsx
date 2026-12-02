@@ -486,6 +486,9 @@ export function PayModal({ pack, itemId, plan, onClose }: { pack?: GemPack; item
           {busy ? 'Opening secure payment…' : `Pay ${formatINR(rupees)}`}
         </button>
         <p className="muted small pay-note">🔒 Secure payment by Cashfree · UPI, cards, netbanking & wallets. Gems can only be used in PlayForge.</p>
+        <p className="muted small pay-note">
+          By paying you agree to our <a href="/terms">Terms</a> and <a href="/refunds">Refunds policy</a>.
+        </p>
       </form>
     </Modal>
   );

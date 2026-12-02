@@ -5,11 +5,12 @@ import {
   BACKS, BODY_COLORS, BUILDS, FACES, FIGURES, HAIRS, HAIR_COLORS, HATS, HAT_COLORS, PANTS_COLORS, SKIN_TONES, TOOLS,
   humanParts, randomAvatar, type Avatar, type Gender,
 } from '../game/avatar';
-import { itemPrice, ownsFigure, ownsItem } from '../game/shop';
+import { formatINR, itemPrice, ownsFigure, ownsItem } from '../game/shop';
 import { BUILTIN_GAMES } from '../game/builtins';
 import { CATEGORIES, STORY_CATEGORY, inCategory, type CategoryId } from '../game/types';
 import { AvatarIcon } from '../ui/common';
 import { Logo } from '../ui/Logo';
+import { SiteLinks } from '../ui/SiteLinks';
 
 const AvatarPreview3D = lazy(() => import('../ui/AvatarPreview3D'));
 
@@ -437,6 +438,7 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
                 Log in
               </button>
             </div>
+            <p className="muted small welcome-free">Free to play · Optional Gems, items and Plus from {formatINR(79)}</p>
           </div>
         </div>
       )}
@@ -663,6 +665,7 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
           ← Back
         </button>
       )}
+      {(screen === 'welcome' || screen === 'login') && <SiteLinks className="ob-links" />}
     </div>
   );
 }
