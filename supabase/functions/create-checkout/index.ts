@@ -1,6 +1,7 @@
 // Starts a Cashfree payment for a PlayForge gem pack, bundle, single avatar item or PlayForge Plus pass.
 // Secrets (Supabase dashboard → Edge Functions → Secrets):
 //   CASHFREE_APP_ID, CASHFREE_SECRET_KEY, CASHFREE_ENV = "production" (or "sandbox" for testing)
+// (or the same names stored in Supabase Vault).
 import postgres from 'npm:postgres@3.4.5';
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2 });
@@ -12,13 +13,29 @@ const cors = {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Cashfree settings: Edge Function secrets if set, otherwise the encrypted Supabase Vault.
+let cfCache: { at: number; appId?: string; secret?: string; mode: 'production' | 'sandbox' } | null = null;
+async function cashfree() {
+  if (cfCache && Date.now() - cfCache.at < 300_000) return cfCache;
+  let appId = Deno.env.get('CASHFREE_APP_ID');
+  let secret = Deno.env.get('CASHFREE_SECRET_KEY');
+  let env = Deno.env.get('CASHFREE_ENV');
+  if (!appId || !secret) {
+    const rows = await sql`select name, decrypted_secret from vault.decrypted_secrets where name in ('CASHFREE_APP_ID', 'CASHFREE_SECRET_KEY', 'CASHFREE_ENV')`;
+    const v = Object.fromEntries(rows.map((r) => [r.name, r.decrypted_secret]));
+    appId ||= v.CASHFREE_APP_ID;
+    secret ||= v.CASHFREE_SECRET_KEY;
+    env ||= v.CASHFREE_ENV;
+  }
+  cfCache = { at: Date.now(), appId, secret, mode: env === 'production' ? 'production' : 'sandbox' };
+  return cfCache;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
-  const appId = Deno.env.get('CASHFREE_APP_ID');
-  const secret = Deno.env.get('CASHFREE_SECRET_KEY');
+  const { appId, secret, mode } = await cashfree();
   if (!appId || !secret) return json({ error: 'payments_not_configured' }, 503);
-  const mode = Deno.env.get('CASHFREE_ENV') === 'production' ? 'production' : 'sandbox';
   const api = mode === 'production' ? 'https://api.cashfree.com' : 'https://sandbox.cashfree.com';
 
   let input: { userId?: string; secret?: string; packId?: string; itemId?: string; planId?: string; phone?: string; email?: string; returnUrl?: string };
@@ -90,8 +107,8 @@ Deno.serve(async (req) => {
   });
   const order = await res.json();
   if (!res.ok || !order.payment_session_id) {
-    console.error('cashfree error', order?.message);
-    return json({ error: 'gateway_error' }, 502);
+    console.error('cashfree error', res.status, order?.code, order?.message);
+    return json({ error: 'gateway_error', detail: String(order?.message ?? '').slice(0, 160) }, 502);
   }
   return json({ paymentSessionId: order.payment_session_id, orderId, mode });
 });
