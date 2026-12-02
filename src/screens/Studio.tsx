@@ -9,11 +9,12 @@ import { validateGame } from '../game/engine';
 import { reachabilityWarnings } from '../game/solver';
 import { getSettings } from '../game/fx';
 import {
-  ANSWER_COLORS, CATEGORIES, COLOR_BLOCKS, MAX_STORY_BEATS, MODE_INFO, MOOD_INFO, PAD_LETTERS, THEMES, WEATHER_INFO, WORLD_D, WORLD_H, WORLD_W,
+  ANSWER_COLORS, COLOR_BLOCKS, defaultRules, MAX_STORY_BEATS, MODE_INFO, MOOD_INFO, PAD_LETTERS, THEMES, WEATHER_INFO, WORLD_D, WORLD_H, WORLD_W,
   cellCoords, type GameDef, type GameMode, type Mood, type ThemeId, type Weather,
 } from '../game/types';
 import { WorldView } from '../three/world';
 import { SoloRun } from './GamePage';
+import { EXAMPLE_PROMPTS, generateGame } from '../game/generator';
 
 const PALETTE: { c: string; name: string; color: string }[] = [
   { c: '#', name: 'Block', color: '#8d99ae' },
@@ -24,6 +25,7 @@ const PALETTE: { c: string; name: string; color: string }[] = [
   { c: 'F', name: 'Finish flag', color: '#ffffff' },
   { c: 'S', name: 'Start point', color: '#7cf7ff' },
   { c: 'K', name: 'Checkpoint', color: '#4dd0ff' },
+  { c: 'H', name: 'Hill zone', color: '#ffd24a' },
   ...PAD_LETTERS.map((L) => ({ c: L, name: `Answer ${L}`, color: ANSWER_COLORS[L] })),
 ];
 
@@ -35,7 +37,8 @@ function template(mode: GameMode): string {
   if (mode === 'quiz') {
     b.fill(2, 0, 20, 7, 0, 27, 'A').fill(10, 0, 20, 15, 0, 27, 'B').fill(17, 0, 20, 22, 0, 27, 'C').fill(24, 0, 20, 29, 0, 27, 'D');
   }
-  if (mode === 'battle' || mode === 'tag') for (const [x, z] of [[8, 8], [23, 8], [8, 23], [23, 23]]) b.fill(x, 1, z, x + 1, 2, z + 1, '5');
+  if (mode === 'battle' || mode === 'tag' || mode === 'survival') for (const [x, z] of [[8, 8], [23, 8], [8, 23], [23, 23]]) b.fill(x, 1, z, x + 1, 2, z + 1, '5');
+  if (mode === 'hill') b.fill(13, 1, 13, 18, 1, 18, '5').fill(14, 2, 14, 17, 2, 17, 'H');
   return b.toString();
 }
 
@@ -60,6 +63,7 @@ function newGame(me: Profile, mode: GameMode, withStory: boolean): GameDef {
     weather: 'clear',
     dayNight: false,
     mood: withStory ? 'adventure' : mode === 'battle' ? 'epic' : 'adventure',
+    rules: defaultRules(mode),
     story: withStory ? [{ speaker: 'Narrator', text: 'Once upon a time…' }] : [],
     questions: mode === 'quiz' ? [{ q: '2 + 2 = ?', answers: ['3', '4', '5', '22'], correct: 1 }] : [],
     questionTime: 10,
@@ -88,20 +92,54 @@ export default function Studio({ id, me }: { id: string; me: Profile }) {
 
 function TypePicker({ me, onPick }: { me: Profile; onPick: (g: GameDef) => void }) {
   const [story, setStory] = useState(false);
+  const [idea, setIdea] = useState('');
   const [mine, setMine] = useState<GameDef[]>([]);
   useEffect(() => {
     void backend.listMyGames().then(setMine);
   }, []);
+  const make = (text: string) => {
+    if (!text.trim()) return;
+    onPick(generateGame(text, me));
+    toast('✨ Your game is ready — change anything you like!');
+  };
   return (
     <div className="page studio-start">
       <h1>🛠️ Studio</h1>
-      <h2>What type of game do you want to make?</h2>
+      <section className="describe">
+        <h2>✨ Describe your game — we’ll build it</h2>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            make(idea);
+          }}
+        >
+          <textarea
+            value={idea}
+            maxLength={200}
+            onChange={(e) => setIdea(e.target.value)}
+            placeholder="e.g. A scary maze where you collect 10 gems before the lava rises"
+            aria-label="Describe your game"
+          />
+          <button className="btn primary big" disabled={!idea.trim()}>
+            ✨ Make my game
+          </button>
+        </form>
+        <div className="chips">
+          {EXAMPLE_PROMPTS.map((p) => (
+            <button key={p} className="chip idea" onClick={() => make(p)}>
+              {p}
+            </button>
+          ))}
+        </div>
+        <p className="muted small">Mention the type (obby, fighting, quiz, tag, coins, king of the hill, survival), a place (maze, tower, city, forest, islands), weather, how scary or funny, lives, lava or punching.</p>
+      </section>
+      <h2>…or start from a game type</h2>
       <div className="interest-grid">
-        {CATEGORIES.map((c) => (
-          <button key={c.id} className="interest" onClick={() => onPick(newGame(me, c.mode, story))}>
-            <span className="cat-icon">{c.icon}</span>
-            <b>{c.name}</b>
-            <span className="muted small">{MODE_INFO[c.mode].blurb}</span>
+        {(Object.keys(MODE_INFO) as GameMode[]).map((m) => (
+          <button key={m} className="interest" onClick={() => onPick(newGame(me, m, story))}>
+            <span className="cat-icon">{MODE_INFO[m].icon}</span>
+            <b>{MODE_INFO[m].name}</b>
+            <span className="muted small">{MODE_INFO[m].blurb}</span>
           </button>
         ))}
       </div>
@@ -378,7 +416,7 @@ function Editor({ initial }: { initial: GameDef }) {
                   title={p.name}
                 >
                   <span className="pal-swatch" style={{ background: p.c === '#' ? THEMES[def.theme].block : p.color }}>
-                    {p.c === 'o' ? '🪙' : p.c === 'F' ? '🏁' : p.c === 'S' ? '⭐' : p.c === 'K' ? '🚩' : p.c === 'J' ? '⤒' : p.c === '^' ? '☠' : PAD_LETTERS.includes(p.c as 'A') ? p.c : ''}
+                    {p.c === 'o' ? '🪙' : p.c === 'F' ? '🏁' : p.c === 'S' ? '⭐' : p.c === 'K' ? '🚩' : p.c === 'H' ? '👑' : p.c === 'J' ? '⤒' : p.c === '^' ? '☠' : PAD_LETTERS.includes(p.c as 'A') ? p.c : ''}
                   </span>
                   <span className="pal-name">{p.name}</span>
                 </button>
@@ -409,12 +447,34 @@ function Editor({ initial }: { initial: GameDef }) {
                 <span>Game type</span>
                 <div className="opt-row wrap">
                   {(Object.keys(MODE_INFO) as GameMode[]).map((m) => (
-                    <button key={m} className={`btn small ${def.mode === m ? 'primary' : ''}`} onClick={() => set({ mode: m, questions: m === 'quiz' && !def.questions.length ? [{ q: '', answers: ['', ''], correct: 0 }] : def.questions })}>
+                    <button key={m} className={`btn small ${def.mode === m ? 'primary' : ''}`} onClick={() => set({ mode: m, rules: { ...defaultRules(m), lava: def.rules.lava || defaultRules(m).lava }, questions: m === 'quiz' && !def.questions.length ? [{ q: '', answers: ['', ''], correct: 0 }] : def.questions })}>
                       {MODE_INFO[m].icon} {MODE_INFO[m].name}
                     </button>
                   ))}
                 </div>
                 <p className="muted small">{MODE_INFO[def.mode].blurb}</p>
+              </div>
+              <div className="field">
+                <span>Extra rules — mix them to make any kind of game</span>
+                <label className="toggle">
+                  <input type="checkbox" checked={def.mode === 'battle' || def.rules.pvp} disabled={def.mode === 'battle'} onChange={(e) => set({ rules: { ...def.rules, pvp: e.target.checked } })} />
+                  👊 Players can punch each other
+                </label>
+                <label className="toggle">
+                  <input type="checkbox" checked={def.rules.lava} onChange={(e) => set({ rules: { ...def.rules, lava: e.target.checked } })} />
+                  🌋 Lava rises during the round
+                </label>
+                <div className="seg">
+                  <span>❤ Lives</span>
+                  {[0, 1, 2, 3, 5].map((n) => (
+                    <button key={n} className={`btn small ${def.rules.lives === n ? 'primary' : ''}`} onClick={() => set({ rules: { ...def.rules, lives: n } })}>
+                      {n === 0 ? '∞' : n}
+                    </button>
+                  ))}
+                </div>
+                {def.mode === 'coins' && (
+                  <Slider label="First to this many coins wins (0 = most coins)" value={def.rules.coinTarget} min={0} max={30} step={1} unit="" onChange={(v) => set({ rules: { ...def.rules, coinTarget: v } })} />
+                )}
               </div>
               {def.mode !== 'quiz' && (
                 <Slider label="Round length" value={def.timeLimit} min={30} max={300} step={10} unit="s" onChange={(v) => set({ timeLimit: v })} />

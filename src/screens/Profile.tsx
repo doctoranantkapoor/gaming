@@ -29,7 +29,7 @@ export default function Profile({ me }: { me: P }) {
         <p className="muted small">
           Your friend code: <b className="code">{me.friendCode}</b> — share it so friends can add you.
         </p>
-        <AvatarBuilder value={avatar} onChange={setAvatar} />
+        <AvatarBuilder value={avatar} onChange={setAvatar} name={name} />
         <h2>Games I like</h2>
         <InterestPicker value={interests} onChange={setInterests} />
         <button

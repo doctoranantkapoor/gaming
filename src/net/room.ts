@@ -67,6 +67,12 @@ export interface Round {
   itSinceLocal: number;
   lastTagLocal: number;
   hp: Record<string, number>;
+  /** Lives left (only when the game has a lives rule). */
+  lives: Record<string, number>;
+  /** Players who lost all their lives, in the order they went out. */
+  out: string[];
+  /** King of the Hill: milliseconds each player has spent on the hill. */
+  hillMs: Record<string, number>;
   qIndex: number;
   qPhase: 'wait' | 'ask' | 'reveal';
   qPhaseLocal: number;
@@ -89,6 +95,7 @@ export type GameEvent =
   | { type: 'tag'; from: string; to: string }
   | { type: 'hit'; from: string; to: string; dx: number; dz: number; hp: number }
   | { type: 'ko'; pid: string; by: string | null }
+  | { type: 'life'; pid: string; lives: number; out: boolean }
   | { type: 'question'; index: number }
   | { type: 'reveal'; index: number; correct: string; right: string[] }
   | { type: 'end' };
@@ -188,6 +195,19 @@ export function computeResults(r: Round, now: number): ResultRow[] {
         const n = r.scores[pid] ?? 0;
         return { pid, key: -n, value: `${n}/${r.game.questions.length} right` };
       }
+      case 'hill': {
+        const ms = r.hillMs?.[pid] ?? 0;
+        return { pid, key: -ms, value: `${(ms / 1000).toFixed(1)}s on the hill` };
+      }
+      case 'survival':
+      default: {
+        const i = (r.out ?? []).indexOf(pid);
+        if (i < 0) {
+          const left = r.lives?.[pid] ?? 0;
+          return { pid, key: -(1000 + left), value: left > 1 ? `Survived with ${left} lives` : 'Survived!' };
+        }
+        return { pid, key: -i, value: `Out (${r.participants.length - i}${['th', 'st', 'nd', 'rd'][r.participants.length - i] ?? 'th'})` };
+      }
     }
   });
   rows.sort((a, b) => a.key - b.key);
@@ -239,6 +259,7 @@ export class RoomClient {
   private answers: Record<string, string> = {};
   private lastPunch: Record<string, number> = {};
   private lastHitBy: Record<string, { pid: string; at: number }> = {};
+  private lastHill: Record<string, number> = {};
   readonly remotes = new Map<string, RemotePlayer>();
   private listeners = new Set<() => void>();
   private gameListeners = new Set<(e: GameEvent) => void>();
@@ -277,6 +298,8 @@ export class RoomClient {
     on('tag', (p) => this.applyTag(p.from, p.to));
     on('hit', (p) => this.applyHit(p.from, p.to, p.dx, p.dz, p.hp));
     on('ko', (p) => this.applyKo(p.pid, p.by, p.scores));
+    on('life', (p) => this.applyLife(p.pid, p.lives));
+    on('hill', (p) => this.applyHill(p.pid, p.ms));
     on('q', (p) => this.applyQuestion(p));
     on('end', (p) => this.applyEnd(p.results));
     this.offs.push(this.ch.onPresence(() => this.onPresence()));
@@ -456,6 +479,9 @@ export class RoomClient {
           itPid: incoming.itPid,
           itTime: incoming.itTime,
           hp: incoming.hp,
+          lives: incoming.lives,
+          out: incoming.out,
+          hillMs: incoming.hillMs,
           qIndex: incoming.qIndex,
           qPhase: incoming.qPhase,
           lastReveal: incoming.lastReveal,
@@ -600,6 +626,9 @@ export class RoomClient {
       itSinceLocal: now + countdown,
       lastTagLocal: now,
       hp: Object.fromEntries(participants.map((pid) => [pid, MAX_HP])),
+      lives: game.rules?.lives ? Object.fromEntries(participants.map((pid) => [pid, game.rules.lives])) : {},
+      out: [],
+      hillMs: {},
       qIndex: -1,
       qPhase: 'wait',
       qPhaseLocal: now,
@@ -623,17 +652,18 @@ export class RoomClient {
 
   /* ---------------- player → referee requests ---------------- */
 
-  request(kind: 'coin' | 'finish' | 'tag' | 'hit' | 'selfko' | 'answer', data: Record<string, unknown>) {
+  request(kind: 'coin' | 'finish' | 'tag' | 'hit' | 'selfko' | 'died' | 'answer' | 'hilltick', data: Record<string, unknown>) {
     if (this.isHost()) this.handleReq(this.pid, kind, data);
     else this.bcast('req', { pid: this.pid, kind, data });
   }
 
   private handleReq(pid: string, kind: string, data: any) {
     const r = this.round;
-    if (!r || this.status !== 'playing' || !r.participants.includes(pid)) return;
+    if (!r || this.status !== 'playing' || !r.participants.includes(pid) || r.out.includes(pid)) return;
     const now = Date.now();
     if (now < r.startLocal + r.countdownMs) return;
     const mode = r.game.mode;
+    const pvp = mode === 'battle' || !!r.game.rules?.pvp;
     switch (kind) {
       case 'coin': {
         const idx = Number(data.idx);
@@ -659,7 +689,7 @@ export class RoomClient {
       }
       case 'hit': {
         const to = String(data.to);
-        if (mode !== 'battle' || to === pid || !r.participants.includes(to)) return;
+        if (!pvp || to === pid || !r.participants.includes(to) || r.out.includes(to)) return;
         if (now - (this.lastPunch[pid] ?? 0) < 250) return;
         this.lastPunch[pid] = now;
         const hp = Math.max(0, (r.hp[to] ?? MAX_HP) - PUNCH_DAMAGE);
@@ -671,10 +701,20 @@ export class RoomClient {
         if (hp <= 0) this.knockOut(to, pid);
         break;
       }
-      case 'selfko': {
-        if (mode !== 'battle') return;
+      case 'selfko':
+      case 'died': {
         const last = this.lastHitBy[pid];
-        this.knockOut(pid, last && now - last.at < 5000 ? last.pid : null);
+        const by = last && now - last.at < 5000 ? last.pid : null;
+        if (mode === 'battle' || (pvp && by)) this.knockOut(pid, by);
+        else this.loseLife(pid);
+        break;
+      }
+      case 'hilltick': {
+        if (mode !== 'hill' || now - (this.lastHill[pid] ?? 0) < 400) return;
+        this.lastHill[pid] = now;
+        const ms = (r.hillMs[pid] ?? 0) + 500;
+        this.bcast('hill', { pid, ms });
+        this.applyHill(pid, ms);
         break;
       }
       case 'answer': {
@@ -694,6 +734,16 @@ export class RoomClient {
     delete this.lastHitBy[pid];
     this.bcast('ko', { pid, by, scores });
     this.applyKo(pid, by, scores);
+    this.loseLife(pid);
+  }
+
+  /** Only matters when the game has lives: count down, and put the player out at zero. */
+  private loseLife(pid: string) {
+    const r = this.round!;
+    if (!r.game.rules?.lives || r.out.includes(pid)) return;
+    const lives = Math.max(0, (r.lives[pid] ?? r.game.rules.lives) - 1);
+    this.bcast('life', { pid, lives });
+    this.applyLife(pid, lives);
   }
 
   /* ---------------- referee clock ---------------- */
@@ -739,6 +789,10 @@ export class RoomClient {
     if (mode === 'race' && active.length && active.every((p) => r.finished.some((f) => f.pid === p))) return this.endRound();
     if (mode === 'coins' && this.level && this.level.coins.length && this.level.coins.every((i) => r.coinsTaken[i] !== undefined))
       return this.endRound();
+    const target = r.game.rules?.coinTarget ?? 0;
+    if (mode === 'coins' && target > 0 && Object.values(r.coins).some((n) => n >= target)) return this.endRound();
+    const alive = active.filter((p) => !r.out.includes(p));
+    if (r.game.rules?.lives && (alive.length === 0 || (mode === 'survival' && r.participants.length > 1 && alive.length <= 1))) return this.endRound();
     if (active.length === 0) this.endRound();
   }
 
@@ -840,6 +894,22 @@ export class RoomClient {
     r.hp = { ...r.hp, [pid]: MAX_HP };
     this.update();
     this.emitGame({ type: 'ko', pid, by });
+  }
+
+  private applyLife(pid: string, lives: number) {
+    const r = this.round;
+    if (!r || r.out.includes(pid)) return;
+    r.lives = { ...r.lives, [pid]: lives };
+    if (lives <= 0) r.out = [...r.out, pid];
+    this.update();
+    this.emitGame({ type: 'life', pid, lives, out: lives <= 0 });
+  }
+
+  private applyHill(pid: string, ms: number) {
+    const r = this.round;
+    if (!r) return;
+    r.hillMs = { ...r.hillMs, [pid]: Math.max(r.hillMs[pid] ?? 0, ms) };
+    this.update();
   }
 
   private applyQuestion(p: { index: number; phase: string; correct?: string; right?: string[]; scores: Record<string, number> }) {

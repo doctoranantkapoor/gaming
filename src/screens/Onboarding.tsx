@@ -1,49 +1,108 @@
 import { useState } from 'react';
 import { backend } from '../app';
 import type { Profile } from '../backend/types';
-import { BODY_COLORS, FACES, HATS, HAT_COLORS, randomAvatar, type Avatar } from '../game/avatar';
+import { lazy, Suspense } from 'react';
+import { BODY_COLORS, BUILDS, FACES, HAIRS, HAIR_COLORS, HATS, HAT_COLORS, PANTS_COLORS, SKIN_TONES, humanParts, randomAvatar, type Avatar } from '../game/avatar';
 import { CATEGORIES, STORY_CATEGORY, type CategoryId } from '../game/types';
 import { AvatarIcon } from '../ui/common';
 
-export function AvatarBuilder({ value, onChange }: { value: Avatar; onChange: (a: Avatar) => void }) {
+const AvatarPreview3D = lazy(() => import('../ui/AvatarPreview3D'));
+
+function Swatches({ colors, value, onPick, label }: { colors: string[]; value: string; onPick: (c: string) => void; label: string }) {
+  return (
+    <div className="swatches" role="radiogroup" aria-label={label}>
+      {colors.map((c) => (
+        <button type="button" key={c} role="radio" aria-checked={value === c} className={`swatch ${value === c ? 'on' : ''}`} style={{ background: c }} onClick={() => onPick(c)} aria-label={`${label} ${c}`} />
+      ))}
+    </div>
+  );
+}
+
+export function AvatarBuilder({ value, onChange, name = '' }: { value: Avatar; onChange: (a: Avatar) => void; name?: string }) {
   const set = (p: Partial<Avatar>) => onChange({ ...value, ...p });
+  const human = value.style === 'human';
+  const h = humanParts(value);
   return (
     <div className="avatar-builder">
       <div className="avatar-stage">
-        <AvatarIcon avatar={value} size={150} />
-        <button className="btn small" type="button" onClick={() => onChange(randomAvatar())}>
-          🎲 Random
-        </button>
+        <Suspense fallback={<AvatarIcon avatar={value} size={180} />}>
+          <AvatarPreview3D avatar={value} name={name} />
+        </Suspense>
+        <div className="btn-row center">
+          <button className="btn small" type="button" onClick={() => onChange(randomAvatar(human ? 'human' : 'blob'))}>
+            🎲 Surprise me
+          </button>
+        </div>
       </div>
       <div className="avatar-options">
-        <div className="opt-label">Colour</div>
-        <div className="swatches">
-          {BODY_COLORS.map((c) => (
-            <button type="button" key={c} className={`swatch ${value.body === c ? 'on' : ''}`} style={{ background: c }} onClick={() => set({ body: c })} aria-label={`Colour ${c}`} />
-          ))}
+        <div className="seg-tabs" role="tablist" aria-label="Avatar style">
+          <button type="button" role="tab" aria-selected={human} className={human ? 'on' : ''} onClick={() => set({ style: 'human', ...humanParts(value) })}>
+            🧍 Person
+          </button>
+          <button type="button" role="tab" aria-selected={!human} className={!human ? 'on' : ''} onClick={() => set({ style: 'blob' })}>
+            🟦 Mascot
+          </button>
         </div>
+        {human && (
+          <>
+            <div className="opt-label">Skin</div>
+            <Swatches colors={SKIN_TONES} value={h.skin} onPick={(c) => set({ skin: c })} label="Skin" />
+            <div className="opt-label">Hair</div>
+            <div className="opt-row">
+              {HAIRS.map((x) => (
+                <button type="button" key={x.id} className={`opt text ${h.hair === x.id ? 'on' : ''}`} onClick={() => set({ hair: x.id })}>
+                  <AvatarIcon avatar={{ ...value, hair: x.id, hat: 'none' }} size={36} />
+                  <span>{x.name}</span>
+                </button>
+              ))}
+            </div>
+            <Swatches colors={HAIR_COLORS} value={h.hairColor} onPick={(c) => set({ hairColor: c })} label="Hair colour" />
+            <div className="opt-label">Shirt</div>
+            <Swatches colors={BODY_COLORS} value={value.body} onPick={(c) => set({ body: c })} label="Shirt colour" />
+            <div className="seg">
+              {(['short', 'long'] as const).map((sl) => (
+                <button type="button" key={sl} className={`btn small ${h.sleeves === sl ? 'primary' : ''}`} onClick={() => set({ sleeves: sl })}>
+                  {sl === 'short' ? 'Short sleeves' : 'Long sleeves'}
+                </button>
+              ))}
+            </div>
+            <div className="opt-label">Trousers</div>
+            <Swatches colors={PANTS_COLORS} value={h.pants} onPick={(c) => set({ pants: c })} label="Trousers colour" />
+            <div className="opt-label">Shoes</div>
+            <Swatches colors={['#f1f3f5', '#1d1d1d', '#ef476f', '#3a86ff', '#ffd166', '#06d6a0', '#8338ec']} value={h.shoes} onPick={(c) => set({ shoes: c })} label="Shoes colour" />
+            <div className="opt-label">Body</div>
+            <div className="seg">
+              {BUILDS.map((b) => (
+                <button type="button" key={b.id} className={`btn small ${h.build === b.id ? 'primary' : ''}`} onClick={() => set({ build: b.id })}>
+                  {b.name}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {!human && (
+          <>
+            <div className="opt-label">Colour</div>
+            <Swatches colors={BODY_COLORS} value={value.body} onPick={(c) => set({ body: c })} label="Colour" />
+          </>
+        )}
         <div className="opt-label">Face</div>
         <div className="opt-row">
           {FACES.map((f) => (
-            <button type="button" key={f.id} className={`opt ${value.face === f.id ? 'on' : ''}`} onClick={() => set({ face: f.id })} title={f.name}>
+            <button type="button" key={f.id} className={`opt ${value.face === f.id ? 'on' : ''}`} onClick={() => set({ face: f.id })} title={f.name} aria-label={`Face: ${f.name}`}>
               <AvatarIcon avatar={{ ...value, face: f.id, hat: 'none' }} size={40} />
             </button>
           ))}
         </div>
         <div className="opt-label">Hat</div>
         <div className="opt-row">
-          {HATS.map((h) => (
-            <button type="button" key={h.id} className={`opt ${value.hat === h.id ? 'on' : ''}`} onClick={() => set({ hat: h.id })} title={h.name}>
-              <AvatarIcon avatar={{ ...value, hat: h.id }} size={40} />
+          {HATS.map((x) => (
+            <button type="button" key={x.id} className={`opt ${value.hat === x.id ? 'on' : ''}`} onClick={() => set({ hat: x.id })} title={x.name} aria-label={`Hat: ${x.name}`}>
+              <AvatarIcon avatar={{ ...value, hat: x.id }} size={40} />
             </button>
           ))}
         </div>
-        <div className="opt-label">Hat colour</div>
-        <div className="swatches">
-          {HAT_COLORS.map((c) => (
-            <button type="button" key={c} className={`swatch ${value.hatColor === c ? 'on' : ''}`} style={{ background: c }} onClick={() => set({ hatColor: c })} aria-label={`Hat colour ${c}`} />
-          ))}
-        </div>
+        <Swatches colors={HAT_COLORS} value={value.hatColor} onPick={(c) => set({ hatColor: c })} label="Hat colour" />
       </div>
     </div>
   );
@@ -68,7 +127,7 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
   const saved = backend.savedProfiles();
   const [step, setStep] = useState(0);
   const [name, setName] = useState('');
-  const [avatar, setAvatar] = useState<Avatar>(randomAvatar);
+  const [avatar, setAvatar] = useState<Avatar>(() => randomAvatar('human'));
   const [interests, setInterests] = useState<CategoryId[]>([]);
 
   const finish = async () => onDone(await backend.createProfile({ name: name.trim() || 'Player', avatar, interests }));
@@ -105,7 +164,7 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
       {step === 1 && (
         <div className="ob-card wide">
           <h1>Make your avatar</h1>
-          <AvatarBuilder value={avatar} onChange={setAvatar} />
+          <AvatarBuilder value={avatar} onChange={setAvatar} name={name} />
           <div className="btn-row">
             <button className="btn" onClick={() => setStep(0)}>
               ← Back

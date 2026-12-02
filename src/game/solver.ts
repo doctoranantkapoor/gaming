@@ -163,6 +163,7 @@ export function reachabilityWarnings(def: GameDef): string[] {
   }
   const lost = level.coins.filter((c) => !touched.has(c));
   if (lost.length) warnings.push(`${lost.length} coin${lost.length > 1 ? 's look' : ' looks'} impossible to reach (first at ${at(lost[0])}).`);
+  if (def.mode === 'hill' && level.hills.length && !level.hills.some((h) => stoodOn.has(h))) warnings.push('The hill zone looks impossible to stand on.');
   if (def.mode === 'quiz') {
     const most = Math.max(0, ...def.questions.map((q) => q.answers.length));
     for (const letter of PAD_LETTERS.slice(0, most)) {

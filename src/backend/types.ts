@@ -1,5 +1,6 @@
 import type { Avatar } from '../game/avatar';
 import type { CategoryId, GameDef } from '../game/types';
+import type { GemPack, ShopItem, Wallet } from '../game/shop';
 
 export interface Profile {
   id: string;
@@ -79,6 +80,22 @@ export interface Backend {
   respondFriendRequest(id: string, accept: boolean): Promise<void>;
   listFriends(): Promise<Profile[]>;
   removeFriend(userId: string): Promise<void>;
+
+  /* Gems */
+  wallet(): Promise<Wallet>;
+  claimDaily(): Promise<Wallet>;
+  rewardRound(): Promise<Wallet>;
+  buyItem(itemId: string): Promise<Wallet>;
+  shopItems(): Promise<ShopItem[]>;
+  gemPacks(): Promise<GemPack[]>;
+  /** Start a real-money checkout; resolves to the payment page URL. Online only. */
+  checkout?(packId: string, guardianEmail: string): Promise<string>;
+
+  /** A code to sign in to this same account on another device (online only). */
+  loginCode?(): string | null;
+  signInWithCode?(code: string): Promise<Profile>;
+  /** Ask listeners to refresh (e.g. after a friend request arrives). */
+  touch?(): void;
 
   channel(topic: string): RealtimeChannel;
   /** Fire-and-forget message to one player's personal inbox (invites, friend requests). */

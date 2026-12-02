@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { padUnder, punchHits, spawnAt, spawnBody, stepBody, knockback, touching, type Body } from '../game/engine';
+import { lavaHeight, onHill, padUnder, punchHits, spawnAt, spawnBody, stepBody, knockback, touching, type Body } from '../game/engine';
 import { feel, getSettings, tilt } from '../game/fx';
 import { InputState, toWorld } from '../game/input';
 import { setHeartbeatHandler, sfx, startMusic, stopMusic, thunder } from '../game/sfx';
@@ -55,6 +55,8 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
     let frozenUntil = 0;
     let slowUntil = 0;
     let lastPos = 0;
+    let lastHillTick = 0;
+    let outSeen = false;
     let lastTagTry = 0;
     let lastPad: string | null = null;
     let lastPadSent = 0;
@@ -118,6 +120,10 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
     const myPid = client.pid;
     const respawn = () => {
       const level = client.level!;
+      if (client.round?.out?.includes(myPid)) {
+        body = null;
+        return;
+      }
       body = respawnCell ? spawnAt(level, respawnCell) : spawnBody(level, client.round!.spawnOf[myPid] ?? 0);
       cam.yaw = body.yaw;
     };
@@ -129,6 +135,7 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
       for (const id of [...world.characters.keys()]) world.removeCharacter(id);
       respawnCell = null;
       finishedSent = false;
+      outSeen = false;
       deadUntil = frozenUntil = 0;
       pendingCoins.clear();
       body = null;
@@ -218,6 +225,15 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
           }
           break;
         }
+        case 'life':
+          if (e.pid === myPid) {
+            if (e.out) {
+              banner('💀 You’re out! Watching the others…', 'bad');
+              outSeen = true;
+              body = null;
+            } else banner(`❤ ${e.lives} ${e.lives === 1 ? 'life' : 'lives'} left`, 'bad');
+          } else if (e.out) banner(`${r.roster[e.pid]?.name ?? 'Someone'} is out!`);
+          break;
         case 'question':
           sfx.countdown();
           feel.tick();
@@ -308,8 +324,8 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
               case 'kill':
               case 'fell':
                 world.particles.burst(body.x, body.y + 0.8, body.z, '#ff3b5c', 40, 6, 0.7, 6);
-                if (r.game.mode === 'battle') client.request('selfko', {});
-                else {
+                if (r.game.mode === 'battle' || r.game.rules?.lives || r.game.rules?.pvp) client.request('died', {});
+                if (r.game.mode !== 'battle') {
                   sfx.hurt();
                   feel.kill();
                   if (getSettings().shake) world.shake(0.3);
@@ -340,7 +356,7 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
                 if (getSettings().shake && ev.speed > 14) world.shake(ev.speed / 80);
                 break;
               case 'attack':
-                if (r.game.mode === 'battle') {
+                if (r.game.mode === 'battle' || r.game.rules?.pvp) {
                   sfx.punch();
                   feel.punch();
                   for (const [pid, rem] of client.remotes) {
@@ -352,6 +368,23 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
             }
           }
           if (!body) break;
+        }
+        // Rising lava.
+        if (body && r.game.rules?.lava) {
+          const ly = lavaHeight(level, Math.max(0, elapsed) / r.durationMs);
+          if (body.y < ly - 0.2) {
+            world.particles.burst(body.x, body.y + 0.6, body.z, '#ff7b00', 50, 7, 0.8, 5);
+            sfx.hurt();
+            feel.kill();
+            if (getSettings().shake) world.shake(0.35);
+            client.request('died', {});
+            respawn();
+          }
+        }
+        if (body && r.game.mode === 'hill' && onHill(level, body) && now - lastHillTick > 500) {
+          lastHillTick = now;
+          client.request('hilltick', {});
+          world.particles.burst(body.x, body.y + 0.1, body.z, '#ffd24a', 4, 2, 0.5, -1, 0.6);
         }
         if (body) {
           if (r.game.mode === 'tag' && r.itPid === myPid && performance.now() > frozenUntil && now - lastTagTry > 250) {
@@ -387,9 +420,11 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
       // Characters.
       client.updateRemotes(dt);
       world.setCoinsTaken(r.coinsTaken);
+      world.setLava(r.game.rules?.lava ? lavaHeight(level, Math.max(0, elapsed) / r.durationMs) : null);
+      if (!body && !outSeen && r.participants.includes(myPid) && r.out?.includes(myPid)) outSeen = true;
       const time = world.clock;
       const seen = new Set<string>();
-      const battle = r.game.mode === 'battle';
+      const battle = r.game.mode === 'battle' || !!r.game.rules?.pvp;
       if (body) {
         seen.add(myPid);
         const me = r.roster[myPid] ?? { name: 'You', avatar: snap.me.avatar };
@@ -523,10 +558,19 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
     } else if (g.mode === 'tag') {
       value = r.itPid === pid ? '🫵 IT' : '';
       key = r.itPid === pid ? -1 : 0;
+    } else if (g.mode === 'hill') {
+      const ms = r.hillMs?.[pid] ?? 0;
+      value = `👑 ${(ms / 1000).toFixed(0)}s`;
+      key = -ms;
+    } else if (g.mode === 'survival') {
+      value = r.out?.includes(pid) ? '💀 out' : '🙂 alive';
+      key = r.out?.includes(pid) ? 1 : 0;
     } else {
       value = `${g.mode === 'battle' ? '💥' : '✅'} ${r.scores[pid] ?? 0}`;
       key = -(r.scores[pid] ?? 0);
     }
+    if (g.rules?.lives && !r.out?.includes(pid)) value += ` ${'❤'.repeat(Math.min(5, r.lives?.[pid] ?? g.rules.lives))}`;
+    if (g.mode === 'coins' && g.rules?.coinTarget) value += ` / ${g.rules.coinTarget}`;
     return { pid, who, value, key };
   });
   rows.sort((a, b) => a.key - b.key);
@@ -611,9 +655,10 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
       </div>
       {!isPlayer && <div className="spectate">👀 Spectating — you’ll join the next round</div>}
       {hud.countdown > 0 && hud.story < 0 && <div className="mode-intro">{mode.blurb}</div>}
-      {touchUI && isPlayer && <TouchControls input={inputRef.current} battle={g.mode === 'battle'} />}
+      {r.out?.includes(client.pid) && <div className="spectate">💀 You’re out — watching until the round ends</div>}
+      {touchUI && isPlayer && !r.out?.includes(client.pid) && <TouchControls input={inputRef.current} battle={g.mode === 'battle' || !!g.rules?.pvp} />}
       {!touchUI && hud.countdown > 0 && (
-        <div className="keys-hint">WASD / arrows move · Space jump · {g.mode === 'battle' ? 'F punch · ' : ''}mouse to look · 🎮 controller supported</div>
+        <div className="keys-hint">WASD / arrows move · Space jump · {g.mode === 'battle' || g.rules?.pvp ? 'F punch · ' : ''}mouse to look · 🎮 controller supported</div>
       )}
     </div>
   );

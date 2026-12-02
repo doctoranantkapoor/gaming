@@ -1,5 +1,5 @@
 /** How a round is won. */
-export type GameMode = 'race' | 'coins' | 'tag' | 'battle' | 'quiz';
+export type GameMode = 'race' | 'coins' | 'tag' | 'battle' | 'quiz' | 'hill' | 'survival';
 
 export type ThemeId = 'day' | 'sunset' | 'night' | 'candy' | 'lava' | 'snow';
 
@@ -35,6 +35,7 @@ export const B = {
   FLAG: 'F',
   SPAWN: 'S',
   CHECKPOINT: 'K', // touch to save your respawn point (obbies)
+  HILL: 'H', // King of the Hill zone: stand on it to score
   ANS_A: 'A',
   ANS_B: 'B',
   ANS_C: 'C',
@@ -57,7 +58,7 @@ export const COLOR_BLOCKS: Record<string, string> = {
 export const ANSWER_COLORS: Record<string, string> = { A: '#ef476f', B: '#3a86ff', C: '#ffb627', D: '#06d6a0' };
 
 /** Cells you collide with. Coins, flags and start points are walk-through. */
-export function isSolidChar(c: string | undefined): boolean {
+export function isSolidChar(c: string | undefined): boolean { // includes H (hill zone)
   return c !== undefined && c !== '.' && c !== 'o' && c !== 'F' && c !== 'S' && c !== 'K';
 }
 
@@ -79,6 +80,26 @@ export interface StoryBeat {
 
 export const STORY_BEAT_MS = 3800;
 export const MAX_STORY_BEATS = 6;
+
+/** Extra rules a creator can switch on for ANY game type, to make any kind of game. */
+export interface Rules {
+  /** Players can punch each other (always on in Battle). */
+  pvp: boolean;
+  /** Lives per player; 0 = unlimited. Lose them all and you're out. */
+  lives: number;
+  /** Lava rises from the bottom of the world during the round. */
+  lava: boolean;
+  /** Coin Rush: first to this many coins wins (0 = most coins when time runs out). */
+  coinTarget: number;
+}
+
+export const DEFAULT_RULES: Rules = { pvp: false, lives: 0, lava: false, coinTarget: 0 };
+
+export function defaultRules(mode: GameMode): Rules {
+  if (mode === 'battle') return { ...DEFAULT_RULES, pvp: true };
+  if (mode === 'survival') return { ...DEFAULT_RULES, pvp: true, lives: 1, lava: true };
+  return { ...DEFAULT_RULES };
+}
 
 /** One multiple-choice question in a quiz game. */
 export interface Question {
@@ -119,6 +140,7 @@ export interface GameDef {
   /** Sun moves across the sky and it gets dark and light again. */
   dayNight: boolean;
   mood: Mood;
+  rules: Rules;
   /** Story intro, told before the countdown. Empty = no story. */
   story: StoryBeat[];
   /** Quiz mode only. */
@@ -158,6 +180,8 @@ export const MODE_INFO: Record<GameMode, { name: string; blurb: string; icon: st
   tag: { name: 'Tag', blurb: 'One player is IT. Spend the least time as IT.', icon: '🫵' },
   battle: { name: 'Battle', blurb: 'Punch other players. Most knockouts wins.', icon: '🥊' },
   quiz: { name: 'Quiz Run', blurb: 'Run to the pad with the right answer.', icon: '📚' },
+  hill: { name: 'King of the Hill', blurb: 'Stand on the glowing hill to score. Most time on the hill wins.', icon: '👑' },
+  survival: { name: 'Last One Standing', blurb: 'Don’t run out of lives. Last player left wins.', icon: '🌋' },
 };
 
 export type CategoryId = 'learn' | 'fight' | 'race' | 'arcade' | 'party' | 'story';
@@ -174,8 +198,26 @@ export const CATEGORIES: { id: CategoryId; name: string; icon: string; blurb: st
 /** Story games cut across all modes; this is the extra "kind of game" players can pick. */
 export const STORY_CATEGORY = { id: 'story' as const, name: 'Story & Suspense', icon: '📖', blurb: 'Games that start with a story — some are spooky' };
 
+const EXTRA_MODE_CATEGORY: Partial<Record<GameMode, CategoryId>> = { hill: 'party', survival: 'arcade' };
+
 export function categoryOf(mode: GameMode): CategoryId {
-  return CATEGORIES.find((c) => c.mode === mode)!.id;
+  return EXTRA_MODE_CATEGORY[mode] ?? CATEGORIES.find((c) => c.mode === mode)!.id;
+}
+
+/** Fill in fields that older saved games may not have. */
+export function normalizeGame(g: GameDef): GameDef {
+  return {
+    ...g,
+    weather: g.weather ?? 'clear',
+    dayNight: g.dayNight ?? false,
+    mood: g.mood ?? 'adventure',
+    story: g.story ?? [],
+    questions: g.questions ?? [],
+    questionTime: g.questionTime ?? 10,
+    rules: { ...defaultRules(g.mode), ...(g.rules ?? {}) },
+    likes: g.likes ?? 0,
+    plays: g.plays ?? 0,
+  };
 }
 
 export function inCategory(g: { mode: GameMode; story?: StoryBeat[] }, cat: CategoryId): boolean {

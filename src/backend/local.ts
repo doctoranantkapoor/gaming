@@ -1,4 +1,5 @@
 import type { GameDef } from '../game/types';
+import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, type Wallet } from '../game/shop';
 import type { Backend, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
@@ -216,6 +217,7 @@ const K = {
   requests: 'pf:friendRequests',
   stats: 'pf:stats',
   likes: 'pf:likes',
+  wallets: 'pf:wallets',
   last: 'pf:last',
   me: 'pf:me',
 };
@@ -474,6 +476,74 @@ export class LocalBackend implements Backend {
       (r) => !((r.fromId === me.id && r.toId === userId) || (r.fromId === userId && r.toId === me.id)),
     );
     this.write(K.requests, reqs);
+  }
+
+  /* gems (offline mode: kept on this device; real-money purchases need the online server) */
+
+  private wallets(): Record<string, { gems: number; lastDaily: number; day: string; rounds: number; owned: string[] }> {
+    return this.read(K.wallets, {} as Record<string, { gems: number; lastDaily: number; day: string; rounds: number; owned: string[] }>);
+  }
+
+  private myWallet() {
+    const me = this.me();
+    const all = this.wallets();
+    all[me.id] ??= { gems: STARTING_GEMS, lastDaily: 0, day: '', rounds: 0, owned: [] };
+    return { all, w: all[me.id] };
+  }
+
+  private toWallet(w: { gems: number; lastDaily: number; day: string; rounds: number; owned: string[] }): Wallet {
+    const today = new Date().toDateString();
+    return { gems: w.gems, canClaimDaily: Date.now() - w.lastDaily > 20 * 3600e3, roundsRewardedToday: w.day === today ? w.rounds : 0, owned: w.owned };
+  }
+
+  async wallet() {
+    return this.toWallet(this.myWallet().w);
+  }
+
+  async claimDaily() {
+    const { all, w } = this.myWallet();
+    if (Date.now() - w.lastDaily > 20 * 3600e3) {
+      w.gems += DAILY_GEMS;
+      w.lastDaily = Date.now();
+      this.write(K.wallets, all);
+    }
+    return this.toWallet(w);
+  }
+
+  async rewardRound() {
+    const { all, w } = this.myWallet();
+    const today = new Date().toDateString();
+    if (w.day !== today) {
+      w.day = today;
+      w.rounds = 0;
+    }
+    if (w.rounds < MAX_ROUNDS_REWARDED) {
+      w.rounds++;
+      w.gems += ROUND_GEMS;
+      this.write(K.wallets, all);
+    }
+    return this.toWallet(w);
+  }
+
+  async buyItem(itemId: string) {
+    const item = SHOP_ITEMS.find((i) => i.id === itemId);
+    if (!item) throw new Error('no_such_item');
+    const { all, w } = this.myWallet();
+    if (!w.owned.includes(itemId)) {
+      if (w.gems < item.price) throw new Error('not_enough_gems');
+      w.gems -= item.price;
+      w.owned.push(itemId);
+      this.write(K.wallets, all);
+    }
+    return this.toWallet(w);
+  }
+
+  async shopItems() {
+    return SHOP_ITEMS;
+  }
+
+  async gemPacks() {
+    return GEM_PACKS;
   }
 
   /* realtime */

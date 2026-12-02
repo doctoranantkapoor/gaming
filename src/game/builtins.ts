@@ -1,4 +1,4 @@
-import { WORLD_D, WORLD_H, WORLD_W, type GameDef } from './types';
+import { WORLD_D, WORLD_H, WORLD_W, defaultRules, type GameDef } from './types';
 
 /** Small helper for building block worlds in code. */
 export class WorldBuilder {
@@ -54,6 +54,7 @@ function make(id: string, title: string, description: string, rest: Partial<Game
     updatedAt: 0,
     builtin: true,
     ...rest,
+    rules: { ...defaultRules(rest.mode), ...(rest.rules ?? {}) },
   };
 }
 

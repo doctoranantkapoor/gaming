@@ -20,11 +20,14 @@ export interface Level {
   checkpoints: number[];
   spawns: { x: number; y: number; z: number }[];
   pads: Record<string, number[]>; // quiz answer pads by letter
+  hills: number[]; // King of the Hill zone blocks
+  /** Height of the highest solid block (rising lava stops just below it). */
+  top: number;
 }
 
 export function buildLevel(def: Pick<GameDef, 'w' | 'h' | 'd' | 'blocks'>): Level {
   const { w, h, d, blocks } = def;
-  const level: Level = { w, h, d, blocks, coins: [], flags: [], checkpoints: [], spawns: [], pads: { A: [], B: [], C: [], D: [] } };
+  const level: Level = { w, h, d, blocks, coins: [], flags: [], checkpoints: [], spawns: [], pads: { A: [], B: [], C: [], D: [] }, hills: [], top: 0 };
   for (let i = 0; i < w * h * d; i++) {
     const c = blocks[i];
     if (c === B.EMPTY) continue;
@@ -33,6 +36,8 @@ export function buildLevel(def: Pick<GameDef, 'w' | 'h' | 'd' | 'blocks'>): Leve
     else if (c === B.CHECKPOINT) level.checkpoints.push(i);
     else if (c === B.SPAWN) level.spawns.push({ x: i % w, z: Math.floor(i / w) % d, y: Math.floor(i / (w * d)) });
     else if (c in level.pads) level.pads[c].push(i);
+    else if (c === B.HILL) level.hills.push(i);
+    if (isSolidChar(c)) level.top = Math.max(level.top, Math.floor(i / (w * d)));
   }
   return level;
 }
@@ -352,6 +357,17 @@ export function padUnder(level: Level, b: Body): string | null {
   return underFeet(level, b).find((c) => (PAD_LETTERS as readonly string[]).includes(c)) ?? null;
 }
 
+/** Is the player standing on a King of the Hill zone? */
+export function onHill(level: Level, b: Body): boolean {
+  return b.onGround && underFeet(level, b).includes(B.HILL);
+}
+
+/** Rising lava: its surface height at a point in the round (fraction 0..1 of the round). */
+export function lavaHeight(level: Level, fraction: number): number {
+  const f = Math.max(0, Math.min(1, (fraction - 0.08) / 0.85));
+  return -1 + f * (level.top + 1.4);
+}
+
 /** Things a game needs before it can be played. Empty array = OK. */
 export function validateGame(
   def: Pick<GameDef, 'w' | 'h' | 'd' | 'blocks' | 'mode' | 'title'> & Partial<Pick<GameDef, 'questions'>>,
@@ -363,6 +379,7 @@ export function validateGame(
   if (level.spawns.length === 0) problems.push('Add at least one start point.');
   if (def.mode === 'race' && level.flags.length === 0) problems.push('Obby Race needs a finish flag.');
   if (def.mode === 'coins' && level.coins.length === 0) problems.push('Coin Rush needs some coins.');
+  if (def.mode === 'hill' && level.hills.length === 0) problems.push('King of the Hill needs a hill zone (👑 block).');
   if (def.mode === 'quiz') {
     const qs = def.questions ?? [];
     if (qs.length === 0) problems.push('Add at least one question.');

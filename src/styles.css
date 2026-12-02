@@ -1600,3 +1600,82 @@ code {
   display: block;
   flex: 0 0 auto;
 }
+.describe {
+  background: linear-gradient(135deg, #3b1d8f, #0e5a6a);
+  border: 1px solid #ffffff2a;
+  border-radius: 22px;
+  padding: 18px;
+  margin: 8px 0 22px;
+}
+.describe form {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+}
+@media (max-width: 600px) {
+  .describe form {
+    grid-template-columns: 1fr;
+  }
+}
+.describe textarea {
+  min-height: 64px;
+  font-size: 16px;
+  background: #0b0a1a99;
+}
+.chip.idea {
+  cursor: pointer;
+  background: #0b0a1a66;
+  color: var(--text);
+  font-weight: 700;
+  margin-top: 10px;
+}
+.chip.idea:hover {
+  border-color: var(--accent2);
+}
+.avatar-3d {
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+.avatar-3d:active {
+  cursor: grabbing;
+}
+.avatar-builder {
+  grid-template-columns: 240px minmax(0, 1fr);
+}
+.btn-row.center {
+  justify-content: center;
+  margin-top: 0;
+}
+.seg-tabs {
+  display: inline-flex;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 4px;
+  gap: 4px;
+}
+.seg-tabs button {
+  border: 0;
+  background: none;
+  padding: 8px 16px;
+  border-radius: 10px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.seg-tabs button.on {
+  background: linear-gradient(135deg, #7c5cff, #b14dff);
+  color: #fff;
+  box-shadow: 0 4px 14px #7c5cff55;
+}
+.opt.text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}

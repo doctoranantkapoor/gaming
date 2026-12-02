@@ -91,7 +91,7 @@ describe('computeResults', () => {
   const base = {
     id: 'r', participants: ['a', 'b', 'c'], roster, spawnOf: {}, countdownMs: 0, durationMs: 1000, startLocal: 0,
     coinsTaken: {}, coins: {}, scores: {}, finished: [], itPid: null, itTime: {}, itSinceLocal: 0, lastTagLocal: 0, hp: {},
-    storyMs: 0, qIndex: 0, qPhase: 'wait', qPhaseLocal: 0, lastReveal: null,
+    storyMs: 0, lives: {}, out: [], hillMs: {}, qIndex: 0, qPhase: 'wait', qPhaseLocal: 0, lastReveal: null,
   } as unknown as Round;
 
   it('race: finish order, then did-not-finish', () => {

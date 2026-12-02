@@ -1,12 +1,20 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { LocalBackend, shortCode } from './backend/local';
+import { SupabaseBackend } from './backend/supabase';
+import type { Backend } from './backend/types';
 import type { Profile } from './backend/types';
 import { BUILTIN_GAMES, findBuiltin } from './game/builtins';
-import type { GameDef } from './game/types';
+import { normalizeGame, type GameDef } from './game/types';
 import { OnlineService } from './net/online';
 
-/** App-wide singletons. Swap LocalBackend for an online backend to play across devices. */
-export const backend = new LocalBackend();
+/**
+ * App-wide singletons. With Supabase settings (VITE_SUPABASE_URL / VITE_SUPABASE_KEY)
+ * the app is online: players on any device play together. Without them it runs
+ * fully on this device (tabs and windows can still play together).
+ */
+const SB_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const SB_KEY = import.meta.env.VITE_SUPABASE_KEY as string | undefined;
+export const backend: Backend = SB_URL && SB_KEY ? new SupabaseBackend(SB_URL, SB_KEY) : new LocalBackend();
 export const online = new OnlineService(backend);
 
 /* ---------------- routing (hash based, works on any static host) ---------------- */
@@ -100,7 +108,7 @@ export function useAllGames(): { games: GameWithStats[]; liked: Set<string>; loa
     let live = true;
     (async () => {
       const [community, stats, liked] = await Promise.all([backend.listPublishedGames(), backend.gameStats(), backend.likedGames()]);
-      const withStats = (g: GameDef) => ({ ...g, plays: stats[g.id]?.plays ?? g.plays ?? 0, likes: stats[g.id]?.likes ?? g.likes ?? 0 });
+      const withStats = (g0: GameDef) => { const g = normalizeGame(g0); return { ...g, plays: stats[g.id]?.plays ?? g.plays ?? 0, likes: stats[g.id]?.likes ?? g.likes ?? 0 }; };
       if (live) setState({ games: [...BUILTIN_GAMES.map(withStats), ...community.map(withStats)], liked, loading: false });
     })();
     return () => {
@@ -111,7 +119,8 @@ export function useAllGames(): { games: GameWithStats[]; liked: Set<string>; loa
 }
 
 export async function loadGame(id: string): Promise<GameDef | null> {
-  return findBuiltin(id) ?? (await backend.getGame(id));
+  const g = findBuiltin(id) ?? (await backend.getGame(id));
+  return g ? normalizeGame(g) : null;
 }
 
 /* ---------------- hosting a server ---------------- */

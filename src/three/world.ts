@@ -5,7 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { drawFace, type Avatar } from '../game/avatar';
+import { drawFace, humanParts, type Avatar } from '../game/avatar';
 import { buildLevel, isSolid, type Level } from '../game/engine';
 import { ANSWER_COLORS, B, COLOR_BLOCKS, THEMES, isSolidChar, type GameDef, type Theme, type Weather } from '../game/types';
 
@@ -241,48 +241,12 @@ export class CharacterView {
     isMe: boolean,
   ) {
     this.bodyMat = new THREE.MeshStandardMaterial({ color: avatar.body, roughness: 0.45, metalness: 0.05 });
-    const dark = new THREE.Color(avatar.body).multiplyScalar(0.55);
-    const limbMat = new THREE.MeshStandardMaterial({ color: dark, roughness: 0.6 });
-
-    for (const s of [-1, 1]) {
-      const pivot = new THREE.Group();
-      pivot.position.set(s * 0.17, 0.5, 0);
-      const leg = new THREE.Mesh(rbox(0.24, 0.5, 0.26, 0.08), limbMat);
-      leg.position.y = -0.25;
-      leg.castShadow = true;
-      pivot.add(leg);
-      this.root.add(pivot);
-      this.legs.push(pivot);
-    }
-    const body = new THREE.Mesh(rbox(0.74, 0.92, 0.58, 0.2), this.bodyMat);
-    body.position.y = 0.96;
-    body.castShadow = true;
-    this.root.add(body);
-
     this.faceCanvas.width = this.faceCanvas.height = 128;
     this.faceTex = new THREE.CanvasTexture(this.faceCanvas);
     this.faceTex.colorSpace = THREE.SRGBColorSpace;
     this.drawFaceTex(false);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshStandardMaterial({ map: this.faceTex, transparent: true, roughness: 0.6 }));
-    face.position.set(0, 1.02, 0.292);
-    this.root.add(face);
-
-    for (const s of [-1, 1]) {
-      const pivot = new THREE.Group();
-      pivot.position.set(s * 0.47, 1.26, 0);
-      const arm = new THREE.Mesh(rbox(0.2, 0.52, 0.22, 0.08), this.bodyMat);
-      arm.position.y = -0.24;
-      arm.castShadow = true;
-      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), limbMat);
-      fist.position.y = -0.52;
-      fist.castShadow = true;
-      pivot.add(arm, fist);
-      this.root.add(pivot);
-      this.arms.push(pivot);
-    }
-    const hat = buildHat(avatar, this.bodyMat);
-    hat.position.y = 1.42;
-    this.root.add(hat);
+    if (avatar.style === 'human') this.buildHuman(avatar);
+    else this.buildBlob(avatar);
     this.group.add(this.root);
 
     const lbl = labelTexture(name, isMe ? 'rgba(92,60,220,0.85)' : 'rgba(10,8,24,0.66)', '#ffffff');
@@ -311,6 +275,135 @@ export class CharacterView {
     this.group.add(this.itMarker);
   }
 
+  private buildBlob(avatar: Avatar) {
+    const dark = new THREE.Color(avatar.body).multiplyScalar(0.55);
+    const limbMat = new THREE.MeshStandardMaterial({ color: dark, roughness: 0.6 });
+
+    for (const s of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * 0.17, 0.5, 0);
+      const leg = new THREE.Mesh(rbox(0.24, 0.5, 0.26, 0.08), limbMat);
+      leg.position.y = -0.25;
+      leg.castShadow = true;
+      pivot.add(leg);
+      this.root.add(pivot);
+      this.legs.push(pivot);
+    }
+    const body = new THREE.Mesh(rbox(0.74, 0.92, 0.58, 0.2), this.bodyMat);
+    body.position.y = 0.96;
+    body.castShadow = true;
+    this.root.add(body);
+
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshStandardMaterial({ map: this.faceTex, transparent: true, roughness: 0.6 }));
+    face.position.set(0, 1.02, 0.292);
+    this.root.add(face);
+
+    for (const s of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * 0.47, 1.26, 0);
+      const arm = new THREE.Mesh(rbox(0.2, 0.52, 0.22, 0.08), this.bodyMat);
+      arm.position.y = -0.24;
+      arm.castShadow = true;
+      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), limbMat);
+      fist.position.y = -0.52;
+      fist.castShadow = true;
+      pivot.add(arm, fist);
+      this.root.add(pivot);
+      this.arms.push(pivot);
+    }
+    const hat = buildHat(avatar, this.bodyMat);
+    hat.position.y = 1.42;
+    this.root.add(hat);
+
+  }
+
+  /** A person built from parts: head, hair, torso, arms, legs, shoes. */
+  private buildHuman(avatar: Avatar) {
+    const h = humanParts(avatar);
+    const skin = new THREE.MeshStandardMaterial({ color: h.skin, roughness: 0.55 });
+    const shirt = this.bodyMat;
+    const pants = new THREE.MeshStandardMaterial({ color: h.pants, roughness: 0.7 });
+    const shoes = new THREE.MeshStandardMaterial({ color: h.shoes, roughness: 0.5 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: h.hairColor, roughness: 0.6 });
+    const scale = { normal: [1, 1], tall: [0.95, 1.08], chunky: [1.18, 1], small: [0.95, 0.88] }[h.build] as [number, number];
+    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const body = new THREE.Group();
+    body.scale.set(scale[0], scale[1], scale[0]);
+    this.root.add(body);
+    for (const sd of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(sd * 0.14, 0.62, 0);
+      add(pivot, rbox(0.22, 0.5, 0.24, 0.06), pants, 0, -0.26, 0);
+      add(pivot, rbox(0.24, 0.12, 0.32, 0.05), shoes, 0, -0.56, 0.04);
+      body.add(pivot);
+      this.legs.push(pivot);
+    }
+    add(body, rbox(0.6, 0.62, 0.34, 0.1), shirt, 0, 0.93, 0);
+    add(body, rbox(0.62, 0.1, 0.36, 0.04), pants, 0, 0.64, 0); // belt line
+    for (const sd of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(sd * 0.41, 1.18, 0);
+      if (h.sleeves === 'long') add(pivot, rbox(0.18, 0.52, 0.2, 0.06), shirt, 0, -0.24, 0);
+      else {
+        add(pivot, rbox(0.19, 0.22, 0.21, 0.06), shirt, 0, -0.1, 0);
+        add(pivot, rbox(0.15, 0.32, 0.17, 0.06), skin, 0, -0.36, 0);
+      }
+      add(pivot, new THREE.SphereGeometry(0.09, 12, 10), skin, 0, -0.54, 0);
+      body.add(pivot);
+      this.arms.push(pivot);
+    }
+    add(body, new THREE.CylinderGeometry(0.08, 0.09, 0.08, 12), skin, 0, 1.27, 0);
+    const head = add(body, rbox(0.5, 0.48, 0.46, 0.14), skin, 0, 1.53, 0);
+    head.receiveShadow = true;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), new THREE.MeshStandardMaterial({ map: this.faceTex, transparent: true, roughness: 0.6 }));
+    face.position.set(0, 1.52, 0.232);
+    body.add(face);
+    const top = 1.77;
+    switch (h.hair) {
+      case 'short':
+        add(body, rbox(0.54, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
+        add(body, rbox(0.54, 0.3, 0.12, 0.05), hairMat, 0, 1.6, -0.2);
+        break;
+      case 'long':
+        add(body, rbox(0.55, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
+        add(body, rbox(0.56, 0.62, 0.14, 0.06), hairMat, 0, 1.42, -0.21);
+        for (const sd of [-1, 1]) add(body, rbox(0.08, 0.4, 0.4, 0.04), hairMat, sd * 0.27, 1.5, -0.02);
+        break;
+      case 'spiky':
+        add(body, rbox(0.54, 0.1, 0.5, 0.05), hairMat, 0, top - 0.04, 0);
+        for (let i = 0; i < 6; i++) {
+          const c = add(body, new THREE.ConeGeometry(0.08, 0.22, 6), hairMat, -0.2 + (i % 3) * 0.2, top + 0.08, i < 3 ? 0.08 : -0.12);
+          c.rotation.z = (i % 3 - 1) * 0.4;
+        }
+        break;
+      case 'ponytail':
+        add(body, rbox(0.54, 0.14, 0.5, 0.06), hairMat, 0, top - 0.02, -0.01);
+        add(body, new THREE.SphereGeometry(0.11, 12, 10), hairMat, 0, 1.66, -0.3);
+        add(body, rbox(0.12, 0.36, 0.12, 0.05), hairMat, 0, 1.44, -0.34);
+        break;
+      case 'afro':
+        add(body, new THREE.SphereGeometry(0.36, 18, 14), hairMat, 0, 1.68, -0.06);
+        break;
+      case 'bun':
+        add(body, rbox(0.54, 0.12, 0.5, 0.06), hairMat, 0, top - 0.03, -0.01);
+        add(body, new THREE.SphereGeometry(0.13, 14, 12), hairMat, 0, top + 0.1, -0.06);
+        break;
+      default:
+        break;
+    }
+    const hat = buildHat({ ...avatar, body: h.hairColor }, hairMat);
+    hat.position.y = top + (h.hair === 'afro' ? 0.18 : 0.02);
+    hat.scale.setScalar(0.78);
+    body.add(hat);
+    this.root.scale.setScalar(0.88);
+  }
+
   private drawFaceTex(blink: boolean) {
     const ctx = this.faceCanvas.getContext('2d')!;
     ctx.clearRect(0, 0, 128, 128);
@@ -334,7 +427,6 @@ export class CharacterView {
     this.arms[1].rotation.x = p.attacking ? -1.65 : p.onGround ? swing * 0.8 : -2.4;
     this.arms[1].rotation.z = p.attacking ? 0.25 : 0;
     this.root.position.y = p.onGround ? Math.abs(Math.sin(this.phase)) * 0.06 * moving : 0;
-    this.root.scale.setScalar(1);
 
     this.hurtFlash = Math.max(0, this.hurtFlash - dt);
     this.bodyMat.emissive.set(this.hurtFlash > 0 ? '#ffffff' : p.isIt ? '#ff1744' : p.frozen ? '#4fc3f7' : '#000000');
@@ -621,6 +713,8 @@ export class WorldView {
   private killMat: THREE.MeshStandardMaterial | null = null;
   private flags: { cloth: THREE.Mesh; base: Float32Array }[] = [];
   private checkpointMats = new Map<number, THREE.MeshStandardMaterial>();
+  private lava: THREE.Mesh | null = null;
+  private hillMat: THREE.MeshStandardMaterial | null = null;
   private pickables: THREE.Object3D[] = [];
   readonly particles = new Particles();
   private weather: WeatherFx | null = null;
@@ -724,6 +818,12 @@ export class WorldView {
     this.sun.shadow.camera.updateProjectionMatrix();
     this.weather?.dispose();
     if (this.weather) this.scene.remove(this.weather.group);
+    if (this.lava) {
+      this.scene.remove(this.lava);
+      this.lava.geometry.dispose();
+      (this.lava.material as THREE.Material).dispose();
+      this.lava = null;
+    }
     this.weather = def.weather && def.weather !== 'clear' ? new WeatherFx(def.weather) : null;
     if (this.weather) {
       this.weather.onBolt = () => this.onLightning?.();
@@ -768,6 +868,7 @@ export class WorldView {
           else if (c === B.CHECKPOINT) this.addCheckpoint(x, y, z, i);
         }
     const m4 = new THREE.Matrix4();
+    const mkInstLater: (() => void)[] = [];
     const mkInst = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], cells: number[][], tag: string) => {
       if (!cells.length) return null;
       const mesh = new THREE.InstancedMesh(geo, mat, cells.length);
@@ -778,6 +879,13 @@ export class WorldView {
       this.pickables.push(mesh);
       return mesh;
     };
+    const hills: number[][] = [];
+    for (const i of this.level.hills) {
+      const [x, y, z] = [i % w, Math.floor(i / (w * d)), Math.floor(i / w) % d];
+      hills.push([x, y, z]);
+    }
+    this.hillMat = new THREE.MeshStandardMaterial({ color: '#ffd24a', emissive: '#ffb300', emissiveIntensity: 0.8, roughness: 0.35, metalness: 0.3 });
+    mkInstLater.push(() => mkInst(box, this.hillMat!, hills, 'block'));
     const blockMat = new THREE.MeshStandardMaterial({ map: blockTexture(), roughness: 0.78, metalness: 0.02 });
     const blocks = mkInst(box, blockMat, plain.map((p) => [p[0], p[1], p[2]]), 'block');
     if (blocks) {
@@ -796,6 +904,7 @@ export class WorldView {
       const topMat = new THREE.MeshStandardMaterial({ map: top, emissive: '#ffffff', emissiveMap: top, emissiveIntensity: 0.25 });
       mkInst(box, [side, side, topMat, side, side, side], answers[L], 'answer');
     }
+    mkInstLater.forEach((f) => f());
     if (this.coinCells.length) {
       const geo = new THREE.CylinderGeometry(0.32, 0.32, 0.09, 24);
       geo.rotateX(Math.PI / 2);
@@ -869,6 +978,29 @@ export class WorldView {
     if (!m) return;
     m.color.set('#69f0ae');
     m.emissive.set('#00e676');
+  }
+
+  /** Rising lava surface (null = no lava). */
+  setLava(y: number | null) {
+    if (y === null) {
+      if (this.lava) this.lava.visible = false;
+      return;
+    }
+    if (!this.lava && this.game) {
+      const geo = new THREE.PlaneGeometry(this.game.w + 60, this.game.d + 60, 1, 1);
+      geo.rotateX(-Math.PI / 2);
+      this.lava = new THREE.Mesh(
+        geo,
+        new THREE.MeshStandardMaterial({ color: '#ff5a1f', emissive: '#ff3c00', emissiveIntensity: 1.4, transparent: true, opacity: 0.88, roughness: 0.4 }),
+      );
+      this.lava.position.set(this.game.w / 2, 0, this.game.d / 2);
+      this.scene.add(this.lava);
+    }
+    if (this.lava) {
+      this.lava.visible = true;
+      this.lava.position.y = y;
+      (this.lava.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.2 + Math.sin(this.time * 3) * 0.3;
+    }
   }
 
   setCoinsTaken(taken: Record<number, unknown>) {
@@ -952,6 +1084,7 @@ export class WorldView {
     this.applySky(this.time);
     this.updateCoins();
     if (this.killMat) this.killMat.emissiveIntensity = 0.7 + Math.sin(this.time * 4) * 0.35;
+    if (this.hillMat) this.hillMat.emissiveIntensity = 0.6 + Math.sin(this.time * 2.5) * 0.3;
     for (const f of this.flags) {
       const pos = f.cloth.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pos.count; i++) {
