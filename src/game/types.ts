@@ -61,6 +61,25 @@ export function isSolidChar(c: string | undefined): boolean {
   return c !== undefined && c !== '.' && c !== 'o' && c !== 'F' && c !== 'S' && c !== 'K';
 }
 
+/** The feeling of a game: changes music, lighting and the story intro. */
+export type Mood = 'adventure' | 'suspense' | 'funny' | 'epic';
+
+export const MOOD_INFO: Record<Mood, { name: string; icon: string; blurb: string }> = {
+  adventure: { name: 'Adventure', icon: '🗺️', blurb: 'Bright and upbeat.' },
+  suspense: { name: 'Suspense', icon: '🕯️', blurb: 'Dark fog, heartbeat music and heartbeat vibration.' },
+  funny: { name: 'Funny', icon: '😂', blurb: 'Silly and bouncy.' },
+  epic: { name: 'Epic', icon: '⚔️', blurb: 'Big drums, big moments.' },
+};
+
+/** One line of a story: shown as cinematic dialogue before the round starts. */
+export interface StoryBeat {
+  speaker: string;
+  text: string;
+}
+
+export const STORY_BEAT_MS = 3800;
+export const MAX_STORY_BEATS = 6;
+
 /** One multiple-choice question in a quiz game. */
 export interface Question {
   q: string;
@@ -99,6 +118,9 @@ export interface GameDef {
   weather: Weather;
   /** Sun moves across the sky and it gets dark and light again. */
   dayNight: boolean;
+  mood: Mood;
+  /** Story intro, told before the countdown. Empty = no story. */
+  story: StoryBeat[];
   /** Quiz mode only. */
   questions: Question[];
   /** Quiz mode only: seconds to answer each question. */
@@ -138,7 +160,7 @@ export const MODE_INFO: Record<GameMode, { name: string; blurb: string; icon: st
   quiz: { name: 'Quiz Run', blurb: 'Run to the pad with the right answer.', icon: '📚' },
 };
 
-export type CategoryId = 'learn' | 'fight' | 'race' | 'arcade' | 'party';
+export type CategoryId = 'learn' | 'fight' | 'race' | 'arcade' | 'party' | 'story';
 
 /** The kinds of game players pick from: "what do you want to play?" */
 export const CATEGORIES: { id: CategoryId; name: string; icon: string; blurb: string; mode: GameMode }[] = [
@@ -149,8 +171,15 @@ export const CATEGORIES: { id: CategoryId; name: string; icon: string; blurb: st
   { id: 'party', name: 'Party', icon: '🎉', blurb: 'Tag and silly games for a group', mode: 'tag' },
 ];
 
+/** Story games cut across all modes; this is the extra "kind of game" players can pick. */
+export const STORY_CATEGORY = { id: 'story' as const, name: 'Story & Suspense', icon: '📖', blurb: 'Games that start with a story — some are spooky' };
+
 export function categoryOf(mode: GameMode): CategoryId {
   return CATEGORIES.find((c) => c.mode === mode)!.id;
+}
+
+export function inCategory(g: { mode: GameMode; story?: StoryBeat[] }, cat: CategoryId): boolean {
+  return cat === 'story' ? (g.story?.length ?? 0) > 0 : categoryOf(g.mode) === cat;
 }
 
 export function cellIndex(def: { w: number; d: number }, x: number, y: number, z: number): number {

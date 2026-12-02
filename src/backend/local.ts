@@ -1,0 +1,488 @@
+import type { GameDef } from '../game/types';
+import type { Backend, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
+
+/**
+ * Backend that keeps everything on this device.
+ *  - Data (profiles, games, friends) lives in localStorage.
+ *  - Realtime (rooms, presence, invites) uses BroadcastChannel, so every tab
+ *    and window of the app on this device can play together.
+ * The online backend implements the same interface with a server instead.
+ */
+
+export function uid(len = 12): string {
+  const a = new Uint8Array(len);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+}
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export function shortCode(len: number): string {
+  const a = new Uint8Array(len);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+}
+
+/* ----------------------------- realtime ----------------------------- */
+
+type Msg =
+  | { topic: string; t: 'b'; event: string; payload: unknown }
+  | { topic: string; t: 'p'; key: string; state: Record<string, unknown> }
+  | { topic: string; t: 'pl'; key: string }
+  | { topic: string; t: 'pq' };
+
+const PRESENCE_TIMEOUT = 12000;
+const HEARTBEAT = 2000;
+
+class LocalHub {
+  private bc: BroadcastChannel | null = null;
+  private chans = new Set<LocalChannel>();
+
+  constructor(name: string) {
+    try {
+      this.bc = new BroadcastChannel(name);
+      this.bc.onmessage = (e) => this.deliver(e.data as Msg, null);
+    } catch {
+      this.bc = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => {
+        for (const ch of [...this.chans]) ch.leave();
+      });
+    }
+  }
+
+  add(ch: LocalChannel) {
+    this.chans.add(ch);
+  }
+
+  remove(ch: LocalChannel) {
+    this.chans.delete(ch);
+  }
+
+  post(msg: Msg, from: LocalChannel | null) {
+    try {
+      this.bc?.postMessage(msg);
+    } catch {
+      /* channel closed */
+    }
+    this.deliver(msg, from);
+  }
+
+  private deliver(msg: Msg, except: LocalChannel | null) {
+    for (const ch of this.chans) if (ch !== except && ch.topic === msg.topic) ch.receive(msg);
+  }
+}
+
+class LocalChannel implements RealtimeChannel {
+  private handlers = new Map<string, Set<(p: any) => void>>();
+  private presenceCbs = new Set<() => void>();
+  private peers = new Map<string, { state: Record<string, unknown>; seen: number; json: string }>();
+  private readonly key = uid(10);
+  private mine: Record<string, unknown> | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private joined = false;
+
+  constructor(
+    readonly topic: string,
+    private hub: LocalHub,
+  ) {}
+
+  async subscribe() {
+    if (this.joined) return;
+    this.joined = true;
+    this.hub.add(this);
+    this.hub.post({ topic: this.topic, t: 'pq' }, this);
+    this.timer = setInterval(() => {
+      if (this.mine) this.hub.post({ topic: this.topic, t: 'p', key: this.key, state: this.mine }, this);
+      const now = Date.now();
+      let changed = false;
+      for (const [k, v] of this.peers)
+        if (now - v.seen > PRESENCE_TIMEOUT) {
+          this.peers.delete(k);
+          changed = true;
+        }
+      if (changed) this.emitPresence();
+    }, HEARTBEAT);
+  }
+
+  receive(msg: Msg) {
+    switch (msg.t) {
+      case 'b':
+        this.handlers.get(msg.event)?.forEach((cb) => cb(msg.payload));
+        break;
+      case 'p': {
+        const json = JSON.stringify(msg.state);
+        const prev = this.peers.get(msg.key);
+        this.peers.set(msg.key, { state: msg.state, seen: Date.now(), json });
+        if (!prev || prev.json !== json) this.emitPresence();
+        break;
+      }
+      case 'pl':
+        if (this.peers.delete(msg.key)) this.emitPresence();
+        break;
+      case 'pq':
+        if (this.mine) this.hub.post({ topic: this.topic, t: 'p', key: this.key, state: this.mine }, this);
+        break;
+    }
+  }
+
+  send(event: string, payload: unknown) {
+    if (this.joined) this.hub.post({ topic: this.topic, t: 'b', event, payload }, this);
+  }
+
+  on(event: string, cb: (payload: any) => void) {
+    let set = this.handlers.get(event);
+    if (!set) this.handlers.set(event, (set = new Set()));
+    set.add(cb);
+    return () => set!.delete(cb);
+  }
+
+  track(state: Record<string, unknown>) {
+    this.mine = state;
+    if (this.joined) this.hub.post({ topic: this.topic, t: 'p', key: this.key, state }, this);
+    this.emitPresence();
+  }
+
+  untrack() {
+    if (!this.mine) return;
+    this.mine = null;
+    this.hub.post({ topic: this.topic, t: 'pl', key: this.key }, this);
+    this.emitPresence();
+  }
+
+  presence(): PresenceEntry[] {
+    const list: PresenceEntry[] = [...this.peers].map(([key, v]) => ({ key, state: v.state }));
+    if (this.mine) list.push({ key: this.key, state: this.mine });
+    return list;
+  }
+
+  onPresence(cb: () => void) {
+    this.presenceCbs.add(cb);
+    return () => this.presenceCbs.delete(cb);
+  }
+
+  private emitPresence() {
+    this.presenceCbs.forEach((cb) => cb());
+  }
+
+  leave() {
+    if (!this.joined) return;
+    this.untrack();
+    this.joined = false;
+    this.hub.remove(this);
+    if (this.timer) clearInterval(this.timer);
+    this.handlers.clear();
+    this.presenceCbs.clear();
+    this.peers.clear();
+  }
+}
+
+/* ------------------------------- data ------------------------------- */
+
+export interface KV {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
+}
+
+export class MemoryKV implements KV {
+  private m = new Map<string, string>();
+  getItem(k: string) {
+    return this.m.get(k) ?? null;
+  }
+  setItem(k: string, v: string) {
+    this.m.set(k, v);
+  }
+  removeItem(k: string) {
+    this.m.delete(k);
+  }
+}
+
+function safeStorage(get: () => Storage): KV {
+  try {
+    const s = get();
+    const probe = '__pf_probe__';
+    s.setItem(probe, '1');
+    s.removeItem(probe);
+    return s;
+  } catch {
+    return new MemoryKV();
+  }
+}
+
+const K = {
+  profiles: 'pf:profiles',
+  games: 'pf:games',
+  requests: 'pf:friendRequests',
+  stats: 'pf:stats',
+  likes: 'pf:likes',
+  last: 'pf:last',
+  me: 'pf:me',
+};
+
+export class LocalBackend implements Backend {
+  readonly kind = 'local' as const;
+  private hub: LocalHub;
+  private listeners = new Set<() => void>();
+
+  constructor(
+    private store: KV = safeStorage(() => localStorage),
+    private session: KV = safeStorage(() => sessionStorage),
+    hubName = 'playforge-rt-v1',
+  ) {
+    this.hub = new LocalHub(hubName);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (e) => {
+        if (!e.key || e.key.startsWith('pf:')) this.emit();
+      });
+    }
+  }
+
+  private read<T>(key: string, fallback: T): T {
+    try {
+      const raw = this.store.getItem(key);
+      return raw ? (JSON.parse(raw) as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private write(key: string, value: unknown) {
+    try {
+      this.store.setItem(key, JSON.stringify(value));
+    } catch {
+      /* storage full or blocked: keep going in memory */
+    }
+    this.emit();
+  }
+
+  private emit() {
+    this.listeners.forEach((cb) => cb());
+  }
+
+  onDataChange(cb: () => void) {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  /* identity */
+
+  private profiles(): Record<string, Profile> {
+    return this.read(K.profiles, {} as Record<string, Profile>);
+  }
+
+  private me(): Profile {
+    const p = this.currentUser();
+    if (!p) throw new Error('Not signed in');
+    return p;
+  }
+
+  currentUser(): Profile | null {
+    const all = this.profiles();
+    const id = this.session.getItem(K.me) ?? this.store.getItem(K.last);
+    return (id && all[id]) || null;
+  }
+
+  savedProfiles(): Profile[] {
+    return Object.values(this.profiles()).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  private setCurrent(id: string) {
+    this.session.setItem(K.me, id);
+    this.store.setItem(K.last, id);
+    this.emit();
+  }
+
+  async createProfile(p: NewProfile): Promise<Profile> {
+    const all = this.profiles();
+    const taken = new Set(Object.values(all).map((x) => x.friendCode));
+    let friendCode = shortCode(6);
+    while (taken.has(friendCode)) friendCode = shortCode(6);
+    const profile: Profile = { id: uid(), name: p.name.trim().slice(0, 20), avatar: p.avatar, interests: p.interests, friendCode, createdAt: Date.now() };
+    all[profile.id] = profile;
+    this.write(K.profiles, all);
+    this.setCurrent(profile.id);
+    return profile;
+  }
+
+  async switchProfile(id: string): Promise<Profile> {
+    const p = this.profiles()[id];
+    if (!p) throw new Error('No such player');
+    this.setCurrent(id);
+    return p;
+  }
+
+  async updateProfile(patch: Partial<NewProfile>): Promise<Profile> {
+    const all = this.profiles();
+    const me = this.me();
+    const next: Profile = { ...all[me.id], ...patch, name: (patch.name ?? me.name).trim().slice(0, 20) || me.name };
+    all[me.id] = next;
+    this.write(K.profiles, all);
+    return next;
+  }
+
+  async signOut() {
+    this.session.removeItem(K.me);
+    this.store.removeItem(K.last);
+    this.emit();
+  }
+
+  async getProfile(id: string) {
+    return this.profiles()[id] ?? null;
+  }
+
+  /* games */
+
+  private games(): Record<string, GameDef> {
+    return this.read(K.games, {} as Record<string, GameDef>);
+  }
+
+  async listPublishedGames() {
+    return Object.values(this.games())
+      .filter((g) => g.published)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async listMyGames() {
+    const me = this.me();
+    return Object.values(this.games())
+      .filter((g) => g.ownerId === me.id)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async getGame(id: string) {
+    return this.games()[id] ?? null;
+  }
+
+  async saveGame(def: GameDef) {
+    const me = this.me();
+    const all = this.games();
+    const existing = all[def.id];
+    if (existing && existing.ownerId !== me.id) throw new Error('You can only edit your own games.');
+    const now = Date.now();
+    const saved: GameDef = { ...def, ownerId: me.id, ownerName: me.name, createdAt: existing?.createdAt ?? now, updatedAt: now, builtin: false };
+    all[saved.id] = saved;
+    this.write(K.games, all);
+    return saved;
+  }
+
+  async deleteGame(id: string) {
+    const me = this.me();
+    const all = this.games();
+    if (all[id]?.ownerId !== me.id) return;
+    delete all[id];
+    this.write(K.games, all);
+  }
+
+  private stats(): Record<string, { plays: number; likes: number }> {
+    return this.read(K.stats, {} as Record<string, { plays: number; likes: number }>);
+  }
+
+  async gameStats() {
+    return this.stats();
+  }
+
+  async recordPlay(id: string) {
+    const s = this.stats();
+    s[id] = { plays: (s[id]?.plays ?? 0) + 1, likes: s[id]?.likes ?? 0 };
+    this.write(K.stats, s);
+  }
+
+  async likedGames() {
+    const me = this.currentUser();
+    if (!me) return new Set<string>();
+    return new Set(this.read(K.likes, {} as Record<string, string[]>)[me.id] ?? []);
+  }
+
+  async setLiked(id: string, liked: boolean) {
+    const me = this.me();
+    const all = this.read(K.likes, {} as Record<string, string[]>);
+    const mine = new Set(all[me.id] ?? []);
+    if (mine.has(id) === liked) return;
+    if (liked) mine.add(id);
+    else mine.delete(id);
+    all[me.id] = [...mine];
+    const s = this.stats();
+    s[id] = { plays: s[id]?.plays ?? 0, likes: Math.max(0, (s[id]?.likes ?? 0) + (liked ? 1 : -1)) };
+    this.store.setItem(K.likes, JSON.stringify(all));
+    this.write(K.stats, s);
+  }
+
+  /* friends */
+
+  private requests(): FriendRequest[] {
+    return this.read(K.requests, [] as FriendRequest[]);
+  }
+
+  async findByFriendCode(code: string) {
+    const c = code.trim().toUpperCase();
+    return Object.values(this.profiles()).find((p) => p.friendCode === c) ?? null;
+  }
+
+  async sendFriendRequest(toId: string): Promise<FriendRequestResult> {
+    const me = this.me();
+    if (toId === me.id) return 'self';
+    if (!this.profiles()[toId]) return 'not-found';
+    const reqs = this.requests();
+    const between = reqs.filter((r) => (r.fromId === me.id && r.toId === toId) || (r.fromId === toId && r.toId === me.id));
+    if (between.some((r) => r.status === 'accepted')) return 'already-friends';
+    const theirs = between.find((r) => r.fromId === toId && r.status === 'pending');
+    if (theirs) {
+      theirs.status = 'accepted';
+      this.write(K.requests, reqs);
+      this.notify(toId, 'friend', { kind: 'accepted', fromId: me.id, name: me.name });
+      return 'accepted';
+    }
+    if (between.some((r) => r.fromId === me.id && r.status === 'pending')) return 'already-sent';
+    reqs.push({ id: uid(), fromId: me.id, toId, status: 'pending', createdAt: Date.now() });
+    this.write(K.requests, reqs);
+    this.notify(toId, 'friend', { kind: 'request', fromId: me.id, name: me.name });
+    return 'sent';
+  }
+
+  async listFriendRequests() {
+    const me = this.me();
+    const pending = this.requests().filter((r) => r.status === 'pending');
+    return { incoming: pending.filter((r) => r.toId === me.id), outgoing: pending.filter((r) => r.fromId === me.id) };
+  }
+
+  async respondFriendRequest(id: string, accept: boolean) {
+    const me = this.me();
+    const reqs = this.requests();
+    const r = reqs.find((x) => x.id === id && x.toId === me.id);
+    if (!r) return;
+    r.status = accept ? 'accepted' : 'declined';
+    this.write(K.requests, reqs);
+    if (accept) this.notify(r.fromId, 'friend', { kind: 'accepted', fromId: me.id, name: me.name });
+  }
+
+  async listFriends() {
+    const me = this.me();
+    const all = this.profiles();
+    const ids = new Set<string>();
+    for (const r of this.requests()) {
+      if (r.status !== 'accepted') continue;
+      if (r.fromId === me.id) ids.add(r.toId);
+      else if (r.toId === me.id) ids.add(r.fromId);
+    }
+    return [...ids].map((id) => all[id]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async removeFriend(userId: string) {
+    const me = this.me();
+    const reqs = this.requests().filter(
+      (r) => !((r.fromId === me.id && r.toId === userId) || (r.fromId === userId && r.toId === me.id)),
+    );
+    this.write(K.requests, reqs);
+  }
+
+  /* realtime */
+
+  channel(topic: string): RealtimeChannel {
+    return new LocalChannel(topic, this.hub);
+  }
+
+  notify(userId: string, event: string, payload: unknown) {
+    this.hub.post({ topic: `user:${userId}`, t: 'b', event, payload }, null);
+  }
+}

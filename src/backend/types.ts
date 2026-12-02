@@ -1,10 +1,10 @@
+import type { Avatar } from '../game/avatar';
 import type { CategoryId, GameDef } from '../game/types';
 
 export interface Profile {
   id: string;
   name: string;
-  avatar: string; // an emoji
-  color: string;
+  avatar: Avatar;
   /** Short code other players type to add you as a friend. */
   friendCode: string;
   /** Kinds of game this player said they like (asked at sign-up). */
@@ -46,8 +46,7 @@ export type FriendRequestResult = 'sent' | 'accepted' | 'already-friends' | 'alr
 
 export interface NewProfile {
   name: string;
-  avatar: string;
-  color: string;
+  avatar: Avatar;
   interests: CategoryId[];
 }
 
@@ -68,6 +67,10 @@ export interface Backend {
   saveGame(def: GameDef): Promise<GameDef>;
   deleteGame(id: string): Promise<void>;
   recordPlay(id: string): Promise<void>;
+  /** Plays and likes for any game, including built-in ones. */
+  gameStats(): Promise<Record<string, { plays: number; likes: number }>>;
+  likedGames(): Promise<Set<string>>;
+  setLiked(id: string, liked: boolean): Promise<void>;
 
   getProfile(id: string): Promise<Profile | null>;
   findByFriendCode(code: string): Promise<Profile | null>;

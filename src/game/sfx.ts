@@ -73,4 +73,155 @@ export const sfx = {
   wrong: () => tone(220, 0.35, 'sawtooth', 0.05, -80),
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.16, 'square', 0.05, 0, i * 0.12)),
   pop: () => tone(600, 0.05, 'sine', 0.05, 200),
+  land: () => tone(120, 0.08, 'triangle', 0.07, -40),
+  checkpoint: () => [784, 988, 1175].forEach((f, i) => tone(f, 0.12, 'triangle', 0.05, 0, i * 0.08)),
+  ko: () => {
+    tone(300, 0.5, 'sawtooth', 0.08, -260);
+    tone(80, 0.6, 'square', 0.06, -30, 0.05);
+  },
+  countdown: () => tone(440, 0.15, 'square', 0.05),
 };
+
+/* Background music: a small procedural beat so rounds feel intense. */
+let musicTimer: ReturnType<typeof setInterval> | null = null;
+let step = 0;
+const BASS = [55, 55, 65.4, 49, 55, 55, 73.4, 65.4];
+export type MusicStyle = 'calm' | 'intense' | 'suspense';
+export function startMusic(style: MusicStyle | boolean = 'calm') {
+  stopMusic();
+  const a = audio();
+  if (!a) return;
+  if (style === 'suspense') return startSuspense(a);
+  const intense = style === true || style === 'intense';
+  const bpm = intense ? 132 : 112;
+  const stepDur = 60 / bpm / 2;
+  let next = a.currentTime + 0.05;
+  step = 0;
+  musicTimer = setInterval(() => {
+    const c = audio();
+    if (!c) return;
+    while (next < c.currentTime + 0.25) {
+      const s = step % 16;
+      if (s % 4 === 0) kick(c, next);
+      if (s % 2 === 1) hat(c, next, intense ? 0.02 : 0.012);
+      if (s % 8 === 4) snare(c, next);
+      if (s % 2 === 0) bass(c, next, BASS[(step >> 1) % BASS.length] * (intense ? 2 : 1), stepDur * 1.8);
+      next += stepDur;
+      step++;
+    }
+  }, 100);
+}
+export function stopMusic() {
+  if (musicTimer) clearInterval(musicTimer);
+  musicTimer = null;
+  if (drone) {
+    try {
+      drone.stop();
+    } catch {
+      /* already stopped */
+    }
+    drone = null;
+  }
+}
+
+/** Suspense: a low drone plus a slow heartbeat. onBeat lets the game vibrate in time. */
+let drone: OscillatorNode | null = null;
+export let onHeartbeat: (() => void) | null = null;
+export function setHeartbeatHandler(fn: (() => void) | null) {
+  onHeartbeat = fn;
+}
+function startSuspense(a: AudioContext) {
+  const o = a.createOscillator();
+  o.type = 'sawtooth';
+  o.frequency.value = 43.65;
+  const f = a.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.value = 160;
+  const g = a.createGain();
+  g.gain.value = 0.035;
+  o.connect(f).connect(g).connect(a.destination);
+  o.start();
+  drone = o;
+  let next = a.currentTime + 0.1;
+  let beat = 0;
+  musicTimer = setInterval(() => {
+    const c = audio();
+    if (!c) return;
+    while (next < c.currentTime + 0.3) {
+      kick(c, next);
+      kick(c, next + 0.22);
+      if (beat % 4 === 3) bass(c, next + 0.5, 92.5, 1.4);
+      const delay = Math.max(0, (next - c.currentTime) * 1000);
+      setTimeout(() => onHeartbeat?.(), delay);
+      next += 1.05;
+      beat++;
+    }
+  }, 100);
+}
+function env(c: AudioContext, t: number, vol: number, dur: number) {
+  const g = c.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  g.connect(c.destination);
+  return g;
+}
+function kick(c: AudioContext, t: number) {
+  const o = c.createOscillator();
+  o.frequency.setValueAtTime(140, t);
+  o.frequency.exponentialRampToValueAtTime(40, t + 0.15);
+  o.connect(env(c, t, 0.12, 0.2));
+  o.start(t);
+  o.stop(t + 0.22);
+}
+function noise(c: AudioContext) {
+  const b = c.createBuffer(1, c.sampleRate * 0.2, c.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const s = c.createBufferSource();
+  s.buffer = b;
+  return s;
+}
+function hat(c: AudioContext, t: number, vol: number) {
+  const s = noise(c);
+  const f = c.createBiquadFilter();
+  f.type = 'highpass';
+  f.frequency.value = 7000;
+  s.connect(f).connect(env(c, t, vol, 0.05));
+  s.start(t);
+  s.stop(t + 0.06);
+}
+function snare(c: AudioContext, t: number) {
+  const s = noise(c);
+  const f = c.createBiquadFilter();
+  f.type = 'bandpass';
+  f.frequency.value = 1800;
+  s.connect(f).connect(env(c, t, 0.06, 0.15));
+  s.start(t);
+  s.stop(t + 0.16);
+}
+function bass(c: AudioContext, t: number, freq: number, dur: number) {
+  const o = c.createOscillator();
+  o.type = 'sawtooth';
+  o.frequency.setValueAtTime(freq, t);
+  const f = c.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.setValueAtTime(900, t);
+  f.frequency.exponentialRampToValueAtTime(200, t + dur);
+  o.connect(f).connect(env(c, t, 0.05, dur));
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+
+export function thunder() {
+  const a = audio();
+  if (!a) return;
+  const s = noise(a);
+  const f = a.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.value = 300;
+  const t = a.currentTime + 0.3;
+  s.loop = true;
+  s.connect(f).connect(env(a, t, 0.25, 1.6));
+  s.start(t);
+  s.stop(t + 1.7);
+}

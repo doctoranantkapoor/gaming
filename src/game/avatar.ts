@@ -70,8 +70,6 @@ export interface AvatarPose {
 
 /** Draw an avatar whose body fills the square (x, y, s, s). Hats stick out above. */
 export function drawAvatar(ctx: CanvasRenderingContext2D, a: Avatar, x: number, y: number, s: number, pose: AvatarPose = {}) {
-  const lookX = pose.lookX ?? 0;
-  const lookY = pose.lookY ?? 0;
   ctx.save();
 
   // hats that sit behind the head
@@ -123,69 +121,7 @@ export function drawAvatar(ctx: CanvasRenderingContext2D, a: Avatar, x: number, 
   rr(ctx, x, y, s, s, s * 0.3);
   ctx.stroke();
 
-  // face
-  const ex = (side: number) => x + s * (0.5 + side * 0.18 + lookX * 0.07);
-  const ey = y + s * (0.42 + lookY * 0.06);
-  const dark = '#16131f';
-  const closed = pose.blink || a.face === 'sleepy';
-  for (const side of [-1, 1]) {
-    if (a.face === 'cool') continue;
-    if (closed || (a.face === 'wink' && side === 1)) {
-      ctx.strokeStyle = dark;
-      ctx.lineWidth = Math.max(1, s * 0.05);
-      ctx.beginPath();
-      ctx.moveTo(ex(side) - s * 0.07, ey);
-      ctx.lineTo(ex(side) + s * 0.07, ey);
-      ctx.stroke();
-      continue;
-    }
-    const r = a.face === 'wow' ? 0.13 : 0.11;
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.ellipse(ex(side), ey, s * r, s * (r + 0.02), 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = dark;
-    ctx.beginPath();
-    ctx.arc(ex(side) + lookX * s * 0.04, ey + lookY * s * 0.03, s * (a.face === 'wow' ? 0.045 : 0.055), 0, Math.PI * 2);
-    ctx.fill();
-    if (a.face === 'grr') {
-      ctx.strokeStyle = dark;
-      ctx.lineWidth = Math.max(1, s * 0.05);
-      ctx.beginPath();
-      ctx.moveTo(ex(side) - s * 0.1 * side * -1, ey - s * 0.17);
-      ctx.lineTo(ex(side) + s * 0.1 * side * -1, ey - s * 0.11);
-      ctx.stroke();
-    }
-  }
-  if (a.face === 'cool') {
-    ctx.fillStyle = dark;
-    rr(ctx, x + s * 0.16, ey - s * 0.09, s * 0.3, s * 0.16, s * 0.05);
-    ctx.fill();
-    rr(ctx, x + s * 0.54, ey - s * 0.09, s * 0.3, s * 0.16, s * 0.05);
-    ctx.fill();
-    ctx.fillRect(x + s * 0.44, ey - s * 0.06, s * 0.12, s * 0.04);
-  }
-  // mouth
-  ctx.strokeStyle = dark;
-  ctx.fillStyle = dark;
-  ctx.lineWidth = Math.max(1, s * 0.05);
-  const my = y + s * 0.7;
-  const mx = x + s * (0.5 + lookX * 0.05);
-  ctx.beginPath();
-  if (a.face === 'wow') {
-    ctx.ellipse(mx, my, s * 0.07, s * 0.09, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (a.face === 'grr') {
-    ctx.moveTo(mx - s * 0.12, my + s * 0.03);
-    ctx.lineTo(mx + s * 0.12, my + s * 0.03);
-    ctx.stroke();
-  } else if (a.face === 'sleepy') {
-    ctx.arc(mx, my, s * 0.05, 0, Math.PI * 2);
-    ctx.stroke();
-  } else {
-    ctx.arc(mx, my - s * 0.06, s * 0.12, Math.PI * 0.2, Math.PI * 0.8);
-    ctx.stroke();
-  }
+  drawFace(ctx, a, x, y, s, pose);
 
   // hats that sit on top
   const hc = a.hatColor;
@@ -264,4 +200,73 @@ export function drawAvatar(ctx: CanvasRenderingContext2D, a: Avatar, x: number, 
       break;
   }
   ctx.restore();
+}
+
+/** Eyes and mouth only, drawn into the square (x, y, s, s). Used for 3D characters' face texture too. */
+export function drawFace(ctx: CanvasRenderingContext2D, a: Avatar, x: number, y: number, s: number, pose: AvatarPose = {}) {
+  const lookX = pose.lookX ?? 0;
+  const lookY = pose.lookY ?? 0;
+  const ex = (side: number) => x + s * (0.5 + side * 0.18 + lookX * 0.07);
+  const ey = y + s * (0.42 + lookY * 0.06);
+  const dark = '#16131f';
+  const closed = pose.blink || a.face === 'sleepy';
+  for (const side of [-1, 1]) {
+    if (a.face === 'cool') continue;
+    if (closed || (a.face === 'wink' && side === 1)) {
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = Math.max(1, s * 0.05);
+      ctx.beginPath();
+      ctx.moveTo(ex(side) - s * 0.07, ey);
+      ctx.lineTo(ex(side) + s * 0.07, ey);
+      ctx.stroke();
+      continue;
+    }
+    const r = a.face === 'wow' ? 0.13 : 0.11;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.ellipse(ex(side), ey, s * r, s * (r + 0.02), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.arc(ex(side) + lookX * s * 0.04, ey + lookY * s * 0.03, s * (a.face === 'wow' ? 0.045 : 0.055), 0, Math.PI * 2);
+    ctx.fill();
+    if (a.face === 'grr') {
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = Math.max(1, s * 0.05);
+      ctx.beginPath();
+      ctx.moveTo(ex(side) - s * 0.1 * side * -1, ey - s * 0.17);
+      ctx.lineTo(ex(side) + s * 0.1 * side * -1, ey - s * 0.11);
+      ctx.stroke();
+    }
+  }
+  if (a.face === 'cool') {
+    ctx.fillStyle = dark;
+    rr(ctx, x + s * 0.16, ey - s * 0.09, s * 0.3, s * 0.16, s * 0.05);
+    ctx.fill();
+    rr(ctx, x + s * 0.54, ey - s * 0.09, s * 0.3, s * 0.16, s * 0.05);
+    ctx.fill();
+    ctx.fillRect(x + s * 0.44, ey - s * 0.06, s * 0.12, s * 0.04);
+  }
+  // mouth
+  ctx.strokeStyle = dark;
+  ctx.fillStyle = dark;
+  ctx.lineWidth = Math.max(1, s * 0.05);
+  const my = y + s * 0.7;
+  const mx = x + s * (0.5 + lookX * 0.05);
+  ctx.beginPath();
+  if (a.face === 'wow') {
+    ctx.ellipse(mx, my, s * 0.07, s * 0.09, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (a.face === 'grr') {
+    ctx.moveTo(mx - s * 0.12, my + s * 0.03);
+    ctx.lineTo(mx + s * 0.12, my + s * 0.03);
+    ctx.stroke();
+  } else if (a.face === 'sleepy') {
+    ctx.arc(mx, my, s * 0.05, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    ctx.arc(mx, my - s * 0.06, s * 0.12, Math.PI * 0.2, Math.PI * 0.8);
+    ctx.stroke();
+  }
+
 }

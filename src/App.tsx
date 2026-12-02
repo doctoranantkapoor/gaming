@@ -1,0 +1,149 @@
+import { useEffect, useState } from 'react';
+import { backend, dismissToast, nav, online, toast, useMe, useRoute, useToasts } from './app';
+import type { Profile } from './backend/types';
+import { sfx } from './game/sfx';
+import Friends from './screens/Friends';
+import GamePage, { Practice } from './screens/GamePage';
+import Home from './screens/Home';
+import Onboarding from './screens/Onboarding';
+import ProfileScreen from './screens/Profile';
+import Room from './screens/Room';
+import Studio from './screens/Studio';
+import { AvatarIcon } from './ui/common';
+
+export default function App() {
+  const me = useMe();
+  const route = useRoute();
+  const toasts = useToasts();
+
+  // Online presence + personal inbox (invites, friend requests).
+  useEffect(() => {
+    if (!me) return;
+    void online.start(me);
+    const inbox = backend.channel(`user:${me.id}`);
+    inbox.on('invite', (p: { code: string; from: string; gameTitle: string }) => {
+      sfx.pop();
+      toast(`${p.from} invited you to play ${p.gameTitle || 'a game'}`, { label: 'Join', run: () => nav(`/room/${p.code}`) });
+    });
+    inbox.on('friend', (p: { kind: string; name: string }) => {
+      sfx.pop();
+      toast(p.kind === 'request' ? `${p.name} sent you a friend request` : `${p.name} accepted your friend request 🎉`, p.kind === 'request' ? { label: 'View', run: () => nav('/friends') } : undefined);
+    });
+    void inbox.subscribe();
+    return () => {
+      inbox.leave();
+      online.stop();
+    };
+  }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!me) return <Onboarding onDone={() => nav(route.join('/') ? `/${route.join('/')}` : '/')} />;
+
+  const [page, arg] = route;
+  const fullscreen = page === 'room' || page === 'practice' || page === 'studio';
+  return (
+    <div className={`app ${fullscreen ? 'fullscreen' : ''}`}>
+      {!fullscreen && <TopBar me={me} page={page ?? ''} />}
+      <main>
+        <Screen page={page} arg={arg} me={me} />
+      </main>
+      {!fullscreen && <BottomNav page={page ?? ''} />}
+      <div className="toasts" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className="toast">
+            <span>{t.text}</span>
+            {t.action && (
+              <button
+                className="btn small primary"
+                onClick={() => {
+                  t.action!.run();
+                  dismissToast(t.id);
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
+            <button className="icon-btn" onClick={() => dismissToast(t.id)} aria-label="Dismiss">
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile }) {
+  switch (page) {
+    case 'game':
+      return <GamePage key={arg} id={arg!} me={me} />;
+    case 'practice':
+      return <Practice key={arg} id={arg!} me={me} />;
+    case 'room':
+      return <Room key={arg} code={arg!.toUpperCase()} me={me} />;
+    case 'studio':
+      return <Studio key={arg ?? 'new'} id={arg ?? 'new'} me={me} />;
+    case 'friends':
+      return <Friends me={me} />;
+    case 'me':
+      return <ProfileScreen me={me} />;
+    default:
+      return <Home me={me} />;
+  }
+}
+
+const NAV = [
+  { id: '', label: 'Play', icon: '🎮' },
+  { id: 'studio', label: 'Create', icon: '🛠️' },
+  { id: 'friends', label: 'Friends', icon: '👥' },
+  { id: 'me', label: 'Me', icon: '😎' },
+];
+
+function TopBar({ me, page }: { me: Profile; page: string }) {
+  const [installEvt, setInstallEvt] = useState<any>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      e.preventDefault();
+      setInstallEvt(e);
+    };
+    addEventListener('beforeinstallprompt', on);
+    return () => removeEventListener('beforeinstallprompt', on);
+  }, []);
+  return (
+    <header className="topbar">
+      <button className="brand" onClick={() => nav('/')}>
+        <span className="logo">◆</span> PlayForge
+      </button>
+      <nav className="top-nav">
+        {NAV.map((n) => (
+          <button key={n.id} className={page === n.id || (!page && !n.id) ? 'on' : ''} onClick={() => nav(n.id === 'studio' ? '/studio/new' : `/${n.id}`)}>
+            {n.icon} {n.label}
+          </button>
+        ))}
+      </nav>
+      <div className="top-right">
+        {installEvt && (
+          <button className="btn small" onClick={() => installEvt.prompt()}>
+            📲 Install
+          </button>
+        )}
+        <button className="me-btn" onClick={() => nav('/me')} aria-label="Your profile">
+          <AvatarIcon avatar={me.avatar} size={36} />
+          <span>{me.name}</span>
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function BottomNav({ page }: { page: string }) {
+  return (
+    <nav className="bottom-nav">
+      {NAV.map((n) => (
+        <button key={n.id} className={page === n.id || (!page && !n.id) ? 'on' : ''} onClick={() => nav(n.id === 'studio' ? '/studio/new' : `/${n.id}`)}>
+          <span>{n.icon}</span>
+          {n.label}
+        </button>
+      ))}
+    </nav>
+  );
+}

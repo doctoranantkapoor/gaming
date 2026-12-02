@@ -43,6 +43,8 @@ function make(id: string, title: string, description: string, rest: Partial<Game
     gravity: 1,
     weather: 'clear',
     dayNight: false,
+    mood: 'adventure',
+    story: [],
     questions: [],
     questionTime: 10,
     published: true,
@@ -154,11 +156,83 @@ function scienceJump() {
   return b;
 }
 
+function nightForest() {
+  const b = new WorldBuilder();
+  b.fill(0, 0, 0, 31, 0, 31, '#');
+  // a forest of trees: dark trunks with leafy tops
+  const trees: [number, number][] = [];
+  for (let z = 1; z < 31; z += 3)
+    for (let x = 1; x < 31; x += 3) {
+      const onPath = (Math.abs(x - 15) <= 1 && z < 22) || (z >= 20 && z <= 23) || (Math.abs(x - 27) <= 1 && z >= 20);
+      const jitterX = x + ((x * 7 + z * 3) % 2);
+      if (!onPath && (x * 13 + z * 7) % 5 !== 0) trees.push([jitterX, z]);
+    }
+  for (const [x, z] of trees) {
+    b.fill(x, 1, z, x, 3, z, '8');
+    b.fill(x - 1, 4, z - 1, x + 1, 5, z + 1, '4');
+  }
+  // thorn bushes along the path
+  for (const [x, z] of [[14, 8], [16, 12], [14, 16], [10, 21], [20, 22], [26, 24]]) b.set(x, 1, z, '^');
+  // fallen logs to jump over
+  b.fill(13, 1, 10, 17, 1, 10, '8');
+  b.fill(13, 1, 18, 17, 1, 18, '8');
+  b.set(15, 1, 14, 'K');
+  b.set(23, 1, 21, 'K');
+  // the old shrine with the lantern flag
+  b.fill(25, 1, 26, 29, 1, 30, '7');
+  b.fill(25, 2, 30, 29, 4, 30, '7');
+  b.set(27, 2, 28, 'F');
+  for (const [x, z] of [[14, 1], [15, 1], [16, 1], [14, 3], [16, 3]]) b.set(x, 1, z, 'S');
+  return b;
+}
+
 export const BUILTIN_GAMES: GameDef[] = [
-  make('builtin-sky-obby', 'Sky Obby', 'Classic obstacle course in the sky. Mind the red kill blocks and the wind!', { mode: 'race', timeLimit: 120, theme: 'day', weather: 'wind' }, skyObby()),
-  make('builtin-coin-island', 'Coin Island', 'Grab more coins than everyone else. Rain falls and the sun sets as you play.', { mode: 'coins', timeLimit: 90, theme: 'sunset', weather: 'rain', dayNight: true }, coinIsland()),
-  make('builtin-tag-town', 'Tag Town', 'Rooftop tag. Whoever is IT for the shortest time wins.', { mode: 'tag', timeLimit: 90, theme: 'day', dayNight: true, speed: 1.1 }, tagTown()),
-  make('builtin-brawl-ring', 'Brawl Ring', 'Fighting game in a thunderstorm. Punch players off the floating ring!', { mode: 'battle', timeLimit: 120, theme: 'night', weather: 'storm' }, brawlRing()),
+  make(
+    'builtin-night-forest',
+    'Night Forest Escape',
+    'Suspense story: the lights went out in the forest. Find the lantern shrine before midnight.',
+    {
+      mode: 'race',
+      timeLimit: 150,
+      theme: 'night',
+      weather: 'wind',
+      mood: 'suspense',
+      story: [
+        { speaker: '???', text: '…can you hear that? Something is moving between the trees.' },
+        { speaker: 'Ranger Mae', text: 'Stay calm. The forest lights went out and the path is full of thorns.' },
+        { speaker: 'Ranger Mae', text: 'The old shrine has the last lantern. Reach it before midnight.' },
+        { speaker: '???', text: 'Don’t… look… back.' },
+      ],
+    },
+    nightForest(),
+  ),
+  make('builtin-sky-obby', 'Sky Obby', 'Classic obstacle course in the sky. Mind the red kill blocks and the wind!', {
+      mode: 'race', timeLimit: 120, theme: 'day', weather: 'wind', mood: 'epic',
+      story: [
+        { speaker: 'Captain Nova', text: 'The sky islands are drifting apart — the wind is tearing the bridges away!' },
+        { speaker: 'Captain Nova', text: 'Whoever reaches the beacon flag first will be crowned Sky Runner.' },
+        { speaker: 'Captain Nova', text: 'Red blocks burn. Green pads launch. Now RUN!' },
+      ],
+    }, skyObby()),
+  make('builtin-coin-island', 'Coin Island', 'Grab more coins than everyone else. Rain falls and the sun sets as you play.', {
+      mode: 'coins', timeLimit: 90, theme: 'sunset', weather: 'rain', dayNight: true, mood: 'adventure',
+      story: [
+        { speaker: 'Old Finn', text: 'Every year, when the sun sets in the rain, the island coughs up its gold.' },
+        { speaker: 'Old Finn', text: 'Grab more coins than the others before night falls… and mind the lava pool.' },
+      ],
+    }, coinIsland()),
+  make('builtin-tag-town', 'Tag Town', 'Rooftop tag. Whoever is IT for the shortest time wins.', {
+      mode: 'tag', timeLimit: 90, theme: 'day', dayNight: true, speed: 1.1, mood: 'funny',
+      story: [{ speaker: 'Mayor Wobble', text: 'Someone in town has the Sneezies! Touch another player to pass them on. Achoo!' }],
+    }, tagTown()),
+  make('builtin-brawl-ring', 'Brawl Ring', 'Fighting game in a thunderstorm. Punch players off the floating ring!', {
+      mode: 'battle', timeLimit: 120, theme: 'night', weather: 'storm', mood: 'epic',
+      story: [
+        { speaker: 'Announcer', text: 'LADIES AND GENTLEBLOCKS… welcome to the STORM RING!' },
+        { speaker: 'Announcer', text: 'Lightning above, nothing below. Punch your rivals off the edge!' },
+        { speaker: 'Announcer', text: 'FIGHTERS… GET… READY!' },
+      ],
+    }, brawlRing()),
   make(
     'builtin-math-dash',
     'Math Dash',
@@ -168,6 +242,11 @@ export const BUILTIN_GAMES: GameDef[] = [
       timeLimit: 120,
       theme: 'candy',
       questionTime: 10,
+      mood: 'funny',
+      story: [
+        { speaker: 'Professor Pip', text: 'Oh no! My robot sneezed and scrambled all my maths answers!' },
+        { speaker: 'Professor Pip', text: 'Run to the pad with the RIGHT answer to help me fix them. Quick!' },
+      ],
       questions: [
         { q: '7 × 8 = ?', answers: ['54', '56', '63', '48'], correct: 1 },
         { q: '144 ÷ 12 = ?', answers: ['11', '14', '12', '10'], correct: 2 },
@@ -191,6 +270,8 @@ export const BUILTIN_GAMES: GameDef[] = [
       theme: 'snow',
       weather: 'snow',
       questionTime: 10,
+      mood: 'adventure',
+      story: [{ speaker: 'Dr. Frost', text: 'The snow lab’s computer froze. Only true scientists can unlock it — answer by standing on the pads!' }],
       questions: [
         { q: 'Which planet is closest to the Sun?', answers: ['Venus', 'Mercury', 'Mars', 'Earth'], correct: 1 },
         { q: 'What gas do plants take in from the air?', answers: ['Oxygen', 'Nitrogen', 'Carbon dioxide', 'Helium'], correct: 2 },
