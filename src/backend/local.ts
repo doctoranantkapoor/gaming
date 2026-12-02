@@ -1,5 +1,5 @@
 import type { GameDef } from '../game/types';
-import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, type Wallet } from '../game/shop';
+import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, localDailyDeal, rollWheel, type Wallet } from '../game/shop';
 import type { Backend, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
@@ -221,6 +221,16 @@ const K = {
   last: 'pf:last',
   me: 'pf:me',
 };
+
+interface LW {
+  gems: number;
+  lastDaily: number;
+  lastSpin?: number;
+  day: string;
+  rounds: number;
+  owned: string[];
+  passes?: string[];
+}
 
 export class LocalBackend implements Backend {
   readonly kind = 'local' as const;
@@ -480,20 +490,20 @@ export class LocalBackend implements Backend {
 
   /* gems (offline mode: kept on this device; real-money purchases need the online server) */
 
-  private wallets(): Record<string, { gems: number; lastDaily: number; day: string; rounds: number; owned: string[] }> {
-    return this.read(K.wallets, {} as Record<string, { gems: number; lastDaily: number; day: string; rounds: number; owned: string[] }>);
+  private wallets(): Record<string, LW> {
+    return this.read(K.wallets, {} as Record<string, LW>);
   }
 
   private myWallet() {
     const me = this.me();
     const all = this.wallets();
-    all[me.id] ??= { gems: STARTING_GEMS, lastDaily: 0, day: '', rounds: 0, owned: [] };
+    all[me.id] ??= { gems: STARTING_GEMS, lastDaily: 0, lastSpin: 0, day: '', rounds: 0, owned: [], passes: [] };
     return { all, w: all[me.id] };
   }
 
-  private toWallet(w: { gems: number; lastDaily: number; day: string; rounds: number; owned: string[] }): Wallet {
+  private toWallet(w: LW): Wallet {
     const today = new Date().toDateString();
-    return { gems: w.gems, canClaimDaily: Date.now() - w.lastDaily > 20 * 3600e3, roundsRewardedToday: w.day === today ? w.rounds : 0, owned: w.owned };
+    return { gems: w.gems, canClaimDaily: Date.now() - w.lastDaily > 20 * 3600e3, canSpin: Date.now() - (w.lastSpin ?? 0) > 20 * 3600e3, roundsRewardedToday: w.day === today ? w.rounds : 0, owned: w.owned };
   }
 
   async wallet() {
@@ -528,14 +538,55 @@ export class LocalBackend implements Backend {
   async buyItem(itemId: string) {
     const item = SHOP_ITEMS.find((i) => i.id === itemId);
     if (!item) throw new Error('no_such_item');
+    const deal = localDailyDeal();
+    const price = deal.itemId === itemId ? deal.dealPrice : item.price;
     const { all, w } = this.myWallet();
     if (!w.owned.includes(itemId)) {
-      if (w.gems < item.price) throw new Error('not_enough_gems');
-      w.gems -= item.price;
+      if (w.gems < price) throw new Error('not_enough_gems');
+      w.gems -= price;
       w.owned.push(itemId);
       this.write(K.wallets, all);
     }
     return this.toWallet(w);
+  }
+
+  async spinWheel() {
+    const { all, w } = this.myWallet();
+    if (Date.now() - (w.lastSpin ?? 0) <= 20 * 3600e3) throw new Error('already_spun');
+    const prize = rollWheel();
+    w.gems += prize;
+    w.lastSpin = Date.now();
+    this.write(K.wallets, all);
+    return { prize, wallet: this.toWallet(w) };
+  }
+
+  async dailyDeal() {
+    return localDailyDeal();
+  }
+
+  async buyPass(gameId: string, passId: string) {
+    const game = this.games()[gameId];
+    const pass = game?.passes?.find((p) => p.id === passId);
+    if (!pass) throw new Error('no_such_pass');
+    const { all, w } = this.myWallet();
+    const key = `${gameId}:${passId}`;
+    w.passes ??= [];
+    if (!w.passes.includes(key)) {
+      if (w.gems < pass.price) throw new Error('not_enough_gems');
+      w.gems -= pass.price;
+      w.passes.push(key);
+      this.write(K.wallets, all);
+    }
+    return this.myPassesSync(gameId);
+  }
+
+  private myPassesSync(gameId: string) {
+    const { w } = this.myWallet();
+    return (w.passes ?? []).filter((k) => k.startsWith(`${gameId}:`)).map((k) => k.slice(gameId.length + 1));
+  }
+
+  async myPasses(gameId: string) {
+    return this.myPassesSync(gameId);
   }
 
   async shopItems() {

@@ -1,6 +1,6 @@
 import type { Avatar } from '../game/avatar';
 import type { CategoryId, GameDef } from '../game/types';
-import type { GemPack, ShopItem, Wallet } from '../game/shop';
+import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
 
 export interface Profile {
   id: string;
@@ -86,6 +86,11 @@ export interface Backend {
   claimDaily(): Promise<Wallet>;
   rewardRound(): Promise<Wallet>;
   buyItem(itemId: string): Promise<Wallet>;
+  spinWheel(): Promise<{ prize: number; wallet: Wallet }>;
+  dailyDeal(): Promise<DailyDeal>;
+  /** Game passes (perks sold inside player-made games). */
+  buyPass(gameId: string, passId: string): Promise<string[]>;
+  myPasses(gameId: string): Promise<string[]>;
   shopItems(): Promise<ShopItem[]>;
   gemPacks(): Promise<GemPack[]>;
   /** Start a real-money checkout; resolves to the payment page URL. Online only. */

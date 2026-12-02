@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { backend } from '../app';
+import { backend, nav, toast, useWallet } from '../app';
+import { hatPrice, ownsHat } from '../game/shop';
 import type { Profile } from '../backend/types';
 import { lazy, Suspense } from 'react';
 import { BODY_COLORS, BUILDS, FACES, HAIRS, HAIR_COLORS, HATS, HAT_COLORS, PANTS_COLORS, SKIN_TONES, humanParts, randomAvatar, type Avatar } from '../game/avatar';
@@ -7,6 +8,7 @@ import { CATEGORIES, STORY_CATEGORY, type CategoryId } from '../game/types';
 import { AvatarIcon } from '../ui/common';
 
 const AvatarPreview3D = lazy(() => import('../ui/AvatarPreview3D'));
+import { Logo } from '../ui/Logo';
 
 function Swatches({ colors, value, onPick, label }: { colors: string[]; value: string; onPick: (c: string) => void; label: string }) {
   return (
@@ -20,6 +22,8 @@ function Swatches({ colors, value, onPick, label }: { colors: string[]; value: s
 
 export function AvatarBuilder({ value, onChange, name = '' }: { value: Avatar; onChange: (a: Avatar) => void; name?: string }) {
   const set = (p: Partial<Avatar>) => onChange({ ...value, ...p });
+  const { wallet } = useWallet();
+  const signedIn = !!backend.currentUser();
   const human = value.style === 'human';
   const h = humanParts(value);
   return (
@@ -96,11 +100,25 @@ export function AvatarBuilder({ value, onChange, name = '' }: { value: Avatar; o
         </div>
         <div className="opt-label">Hat</div>
         <div className="opt-row">
-          {HATS.map((x) => (
-            <button type="button" key={x.id} className={`opt ${value.hat === x.id ? 'on' : ''}`} onClick={() => set({ hat: x.id })} title={x.name} aria-label={`Hat: ${x.name}`}>
-              <AvatarIcon avatar={{ ...value, hat: x.id }} size={40} />
-            </button>
-          ))}
+          {HATS.map((x) => {
+            const locked = !ownsHat(signedIn ? wallet : null, x.id);
+            return (
+              <button
+                type="button"
+                key={x.id}
+                className={`opt ${value.hat === x.id ? 'on' : ''} ${locked ? 'locked' : ''}`}
+                onClick={() => {
+                  if (!locked) return set({ hat: x.id });
+                  toast(`${x.name} costs ${hatPrice(x.id)} 💎`, signedIn ? { label: 'Open Shop', run: () => nav('/shop') } : undefined);
+                }}
+                title={locked ? `${x.name} — ${hatPrice(x.id)} Gems in the Shop` : x.name}
+                aria-label={`Hat: ${x.name}${locked ? ' (locked)' : ''}`}
+              >
+                <AvatarIcon avatar={{ ...value, hat: x.id }} size={40} />
+                {locked && <span className="lock">🔒{hatPrice(x.id)}</span>}
+              </button>
+            );
+          })}
         </div>
         <Swatches colors={HAT_COLORS} value={value.hatColor} onPick={(c) => set({ hatColor: c })} label="Hat colour" />
       </div>
@@ -135,7 +153,7 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
   return (
     <div className="onboarding">
       <div className="brand big">
-        <span className="logo">◆</span> PlayForge
+        <Logo size={46} />
       </div>
       {step === 0 && (
         <div className="ob-card">

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { backend, hostServer, loadGame, nav, toast, useAllGames, useOnline } from '../app';
 import type { Profile } from '../backend/types';
 import { MODE_INFO, MOOD_INFO, WEATHER_INFO, type GameDef } from '../game/types';
+import { PERK_INFO } from '../game/shop';
+import { Gem } from '../ui/Gem';
 import { OfflineChannel } from '../net/offline';
 import { publicRooms } from '../net/online';
 import { RoomClient } from '../net/room';
@@ -66,6 +68,7 @@ export default function GamePage({ id, me }: { id: string; me: Profile }) {
           </div>
         </div>
       </div>
+      {(game.passes?.length ?? 0) > 0 && <Passes game={game} />}
       <section className="panel">
         <h2>Servers</h2>
         {servers.length === 0 ? (
@@ -94,6 +97,45 @@ export default function GamePage({ id, me }: { id: string; me: Profile }) {
         </p>
       </section>
     </div>
+  );
+}
+
+function Passes({ game }: { game: GameDef }) {
+  const [owned, setOwned] = useState<string[]>([]);
+  useEffect(() => {
+    void backend.myPasses(game.id).then(setOwned).catch(() => {});
+  }, [game.id]);
+  return (
+    <section className="panel">
+      <h2>💎 Game passes</h2>
+      <div className="pass-grid">
+        {game.passes!.map((p) => (
+          <div key={p.id} className="pass-card">
+            <span className="pass-icon">{PERK_INFO[p.perk].icon}</span>
+            <b>{p.name}</b>
+            <span className="muted small">{PERK_INFO[p.perk].blurb}</span>
+            {owned.includes(p.id) ? (
+              <span className="owned-tag">Owned ✓</span>
+            ) : (
+              <button
+                className="btn small primary"
+                onClick={async () => {
+                  try {
+                    setOwned(await backend.buyPass(game.id, p.id));
+                    toast(`${p.name} unlocked!`);
+                  } catch (e) {
+                    const m = (e as Error).message;
+                    toast(m.includes('not_enough') ? 'Not enough Gems yet 💎' : m.includes('no_such_game') ? 'Passes work once this game is published.' : 'Couldn’t buy that pass.');
+                  }
+                }}
+              >
+                <Gem n={p.price} />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

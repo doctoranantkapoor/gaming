@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import type { Wallet } from './game/shop';
 import { LocalBackend, shortCode } from './backend/local';
 import { SupabaseBackend } from './backend/supabase';
 import type { Backend } from './backend/types';
@@ -141,4 +142,24 @@ export function hostServer(game: GameDef, isPublic = true) {
 
 export function inviteLink(code: string) {
   return `${location.origin}${location.pathname}#/room/${code}`;
+}
+
+/** Your Gems balance, owned items and daily status. */
+export function useWallet() {
+  const v = useDataVersion();
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [tick, setTick] = useState(0);
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => {
+    if (!backend.currentUser()) return;
+    let live = true;
+    backend
+      .wallet()
+      .then((w) => live && setWallet(w))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [v, tick]);
+  return { wallet, refresh };
 }

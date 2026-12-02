@@ -215,6 +215,7 @@ export interface CharacterPose {
   isIt?: boolean;
   hp?: number;
   frozen?: boolean;
+  glow?: boolean;
 }
 
 export class CharacterView {
@@ -429,8 +430,8 @@ export class CharacterView {
     this.root.position.y = p.onGround ? Math.abs(Math.sin(this.phase)) * 0.06 * moving : 0;
 
     this.hurtFlash = Math.max(0, this.hurtFlash - dt);
-    this.bodyMat.emissive.set(this.hurtFlash > 0 ? '#ffffff' : p.isIt ? '#ff1744' : p.frozen ? '#4fc3f7' : '#000000');
-    this.bodyMat.emissiveIntensity = this.hurtFlash > 0 ? 1.2 : p.isIt ? 0.35 + Math.sin(time * 8) * 0.15 : p.frozen ? 0.6 : 0;
+    this.bodyMat.emissive.set(this.hurtFlash > 0 ? '#ffffff' : p.isIt ? '#ff1744' : p.frozen ? '#4fc3f7' : p.glow ? '#ffc400' : '#000000');
+    this.bodyMat.emissiveIntensity = this.hurtFlash > 0 ? 1.2 : p.isIt ? 0.35 + Math.sin(time * 8) * 0.15 : p.frozen ? 0.6 : p.glow ? 0.45 + Math.sin(time * 3) * 0.15 : 0;
     this.bodyMat.transparent = !!p.ghost;
     this.bodyMat.opacity = p.ghost ? 0.4 : 1;
 

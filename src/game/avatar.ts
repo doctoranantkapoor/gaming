@@ -89,7 +89,7 @@ export function randomAvatar(style: 'blob' | 'human' = 'human'): Avatar {
     style,
     body: pick(BODY_COLORS.slice(0, 9)),
     face: pick(FACES.filter((f) => f.id !== 'sleepy')).id,
-    hat: Math.random() < 0.5 ? 'none' : pick(HATS.slice(1)).id,
+    hat: pick(['none', 'cap', 'cat', 'bow'] as HatId[]),
     hatColor: pick(HAT_COLORS),
     skin: pick(SKIN_TONES),
     hair: pick(HAIRS.slice(0, 6)).id,

@@ -1,6 +1,6 @@
 import { createClient, type RealtimeChannel as SbChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type { GameDef } from '../game/types';
-import type { GemPack, ShopItem, Wallet } from '../game/shop';
+import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
 import type { Backend, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
@@ -391,13 +391,36 @@ export class SupabaseBackend implements Backend {
     return w;
   }
 
+  async spinWheel() {
+    const r = await this.rpc<{ prize: number; wallet: Wallet }>('spin_wheel', {});
+    this.emit();
+    return r;
+  }
+
+  async dailyDeal() {
+    const { data, error } = await this.sb.rpc('daily_deal');
+    if (error) throw new Error(error.message);
+    return data as DailyDeal;
+  }
+
+  async buyPass(gameId: string, passId: string) {
+    const r = await this.rpc<string[]>('buy_pass', { p_game: gameId, p_pass: passId });
+    this.emit();
+    return r ?? [];
+  }
+
+  async myPasses(gameId: string) {
+    if (!this.account()) return [];
+    return (await this.rpc<string[]>('my_passes', { p_game: gameId })) ?? [];
+  }
+
   async shopItems() {
     const { data } = await this.sb.from('shop_items').select('*').order('price');
     return (data ?? []) as ShopItem[];
   }
 
   async gemPacks() {
-    const { data } = await this.sb.from('gem_packs').select('*').order('amount_cents');
+    const { data } = await this.sb.from('gem_packs').select('*').order('once_per_player', { ascending: false }).order('amount_cents');
     return (data ?? []) as GemPack[];
   }
 

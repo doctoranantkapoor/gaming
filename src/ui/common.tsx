@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { drawAvatar, type Avatar } from '../game/avatar';
 import { MODE_INFO, type GameDef } from '../game/types';
-import { gameThumbnail } from '../three/world';
+
 import { nav } from '../app';
 
 export function AvatarIcon({ avatar, size = 40, className }: { avatar: Avatar; size?: number; className?: string }) {
@@ -27,8 +27,11 @@ export function Thumb({ game, className }: { game: GameDef; className?: string }
     let cancelled = false;
     const run = () => {
       if (cancelled || !ref.current) return;
-      const url = gameThumbnail(game);
-      if (url) ref.current.src = url;
+      void import('../three/world').then(({ gameThumbnail }) => {
+        if (cancelled || !ref.current) return;
+        const url = gameThumbnail(game);
+        if (url) ref.current.src = url;
+      });
     };
     const id = 'requestIdleCallback' in window ? (window as any).requestIdleCallback(run, { timeout: 800 }) : setTimeout(run, 30);
     return () => {

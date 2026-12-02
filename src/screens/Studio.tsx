@@ -15,6 +15,7 @@ import {
 import { WorldView } from '../three/world';
 import { SoloRun } from './GamePage';
 import { EXAMPLE_PROMPTS, generateGame } from '../game/generator';
+import { PERK_INFO, type PassPerk } from '../game/shop';
 
 const PALETTE: { c: string; name: string; color: string }[] = [
   { c: '#', name: 'Block', color: '#8d99ae' },
@@ -168,7 +169,7 @@ function TypePicker({ me, onPick }: { me: Profile; onPick: (g: GameDef) => void 
   );
 }
 
-type Tab = 'build' | 'game' | 'story' | 'quiz' | 'world';
+type Tab = 'build' | 'game' | 'story' | 'quiz' | 'world' | 'passes';
 
 function Editor({ initial }: { initial: GameDef }) {
   const [def, setDef] = useState<GameDef>(initial);
@@ -350,6 +351,7 @@ function Editor({ initial }: { initial: GameDef }) {
     ['story', '📖 Story'],
     ...(def.mode === 'quiz' ? ([['quiz', '📚 Questions']] as [Tab, string][]) : []),
     ['world', '🌦️ World & 4D'],
+    ['passes', '💎 Passes'],
   ];
 
   return (
@@ -566,6 +568,39 @@ function Editor({ initial }: { initial: GameDef }) {
                 + Add question
               </button>
               <p className="muted small">Place answer pads A–D in the world on the 🧱 Build tab.</p>
+            </div>
+          )}
+          {tab === 'passes' && (
+            <div className="form">
+              <p className="muted small">
+                Sell perks in your game for Gems. You earn 70% of every sale once your game is published. Perks only work in this game.
+              </p>
+              {(def.passes ?? []).map((p, i) => (
+                <div className="question" key={p.id}>
+                  <div className="q-head">
+                    <input value={p.name} maxLength={30} placeholder="Pass name" onChange={(e) => set({ passes: def.passes!.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+                    <button className="btn small ghost" onClick={() => set({ passes: def.passes!.filter((_x, j) => j !== i) })}>
+                      ✕
+                    </button>
+                  </div>
+                  <div className="opt-row wrap">
+                    {(Object.keys(PERK_INFO) as PassPerk[]).map((k) => (
+                      <button key={k} className={`btn small ${p.perk === k ? 'primary' : ''}`} onClick={() => set({ passes: def.passes!.map((x, j) => (j === i ? { ...x, perk: k } : x)) })} title={PERK_INFO[k].blurb}>
+                        {PERK_INFO[k].icon} {PERK_INFO[k].name}
+                      </button>
+                    ))}
+                  </div>
+                  <Slider label="Price" value={p.price} min={5} max={500} step={5} unit=" 💎" onChange={(v) => set({ passes: def.passes!.map((x, j) => (j === i ? { ...x, price: v } : x)) })} />
+                </div>
+              ))}
+              {(def.passes?.length ?? 0) < 3 && (
+                <button
+                  className="btn"
+                  onClick={() => set({ passes: [...(def.passes ?? []), { id: `pass-${uid(6)}`, name: 'Speed Pass', perk: 'speed', price: 25 }] })}
+                >
+                  + Add a game pass
+                </button>
+              )}
             </div>
           )}
           {tab === 'world' && (

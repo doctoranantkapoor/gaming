@@ -141,6 +141,8 @@ export interface GameDef {
   dayNight: boolean;
   mood: Mood;
   rules: Rules;
+  /** Perks players can buy with Gems inside this game. */
+  passes?: import('./shop').GamePass[];
   /** Story intro, told before the countdown. Empty = no story. */
   story: StoryBeat[];
   /** Quiz mode only. */

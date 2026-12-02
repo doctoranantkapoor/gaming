@@ -6,6 +6,7 @@ import { InputState, toWorld } from '../game/input';
 import { setHeartbeatHandler, sfx, startMusic, stopMusic, thunder } from '../game/sfx';
 import { ANSWER_COLORS, MODE_INFO, MOOD_INFO, PAD_LETTERS, STORY_BEAT_MS, cellCoords } from '../game/types';
 import { FollowCamera, WorldView } from '../three/world';
+import { backend } from '../app';
 import { MAX_HP, type RoomClient, type RoomSnapshot } from '../net/room';
 import { AvatarIcon } from '../ui/common';
 
@@ -111,10 +112,11 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
     addEventListener('pointerup', onUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
 
+    let perks = new Set<string>();
     const tuning = () => {
       const g = client.round!.game;
       const w = world.currentWind();
-      return { speed: g.speed, jump: g.jump, gravity: g.gravity, windX: w.x, windZ: w.z };
+      return { speed: g.speed * (perks.has('speed') ? 1.2 : 1), jump: g.jump * (perks.has('jump') ? 1.25 : 1), gravity: g.gravity, windX: w.x, windZ: w.z };
     };
 
     const myPid = client.pid;
@@ -132,6 +134,15 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
       const r = client.round!;
       roundId = r.id;
       world.setGame(r.game);
+      perks = new Set();
+      if (r.game.passes?.length && !r.game.builtin)
+        void backend
+          .myPasses(r.game.id)
+          .then((owned) => {
+            perks = new Set(r.game.passes!.filter((p) => owned.includes(p.id)).map((p) => p.perk));
+            if (perks.size) banner(`💎 Pass active: ${[...perks].join(', ')}`, 'good');
+          })
+          .catch(() => {});
       for (const id of [...world.characters.keys()]) world.removeCharacter(id);
       respawnCell = null;
       finishedSent = false;
@@ -406,7 +417,7 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
           } else lastPad = null;
           if (now - lastPos > 1000 / POS_HZ) {
             lastPos = now;
-            client.sendPos(body);
+            client.sendPos(body, perks.has('glow'));
           }
         }
       } else if (body && counting) {
@@ -442,6 +453,7 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
             isIt: r.itPid === myPid,
             hp: battle ? r.hp[myPid] ?? MAX_HP : undefined,
             frozen: performance.now() < frozenUntil,
+            glow: perks.has('glow'),
           },
           dt,
           time,
@@ -467,6 +479,7 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
             isIt: r.itPid === pid,
             hp: battle ? r.hp[pid] ?? MAX_HP : undefined,
             ghost: r.game.mode === 'race' && r.finished.some((f) => f.pid === pid),
+            glow: rem.glow,
           },
           dt,
           time,

@@ -111,6 +111,7 @@ export interface RemotePlayer {
   yaw: number;
   attack: boolean;
   stun: boolean;
+  glow: boolean;
   at: number;
   // smoothed position for drawing
   dx: number;
@@ -498,14 +499,14 @@ export class RoomClient {
     this.update();
   }
 
-  private onPos(p: { pid: string; x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; a: number; s: number }) {
+  private onPos(p: { pid: string; x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; a: number; s: number; g?: number }) {
     if (p.pid === this.pid) return;
     let r = this.remotes.get(p.pid);
     if (!r) {
-      r = { ...p, attack: false, stun: false, at: 0, dx: p.x, dy: p.y, dz: p.z, dyaw: p.yaw };
+      r = { ...p, attack: false, stun: false, glow: false, at: 0, dx: p.x, dy: p.y, dz: p.z, dyaw: p.yaw };
       this.remotes.set(p.pid, r);
     }
-    Object.assign(r, { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.yaw, attack: !!p.a, stun: !!p.s, at: performance.now() });
+    Object.assign(r, { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.yaw, attack: !!p.a, stun: !!p.s, glow: !!p.g, at: performance.now() });
   }
 
   /** Smooth remote players toward their latest known positions. Call once per frame. */
@@ -532,7 +533,7 @@ export class RoomClient {
     }
   }
 
-  sendPos(b: { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; attackTime: number; stun: number }) {
+  sendPos(b: { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; attackTime: number; stun: number }, glow = false) {
     const f = (n: number) => Math.round(n * 1000) / 1000;
     this.bcast('pos', {
       pid: this.pid,
@@ -545,6 +546,7 @@ export class RoomClient {
       yaw: f(b.yaw),
       a: b.attackTime > 0 ? 1 : 0,
       s: b.stun > 0 ? 1 : 0,
+      ...(glow ? { g: 1 } : {}),
     });
   }
 

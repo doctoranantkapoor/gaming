@@ -1,15 +1,19 @@
-import { useEffect, useState } from 'react';
-import { backend, dismissToast, nav, online, toast, useMe, useRoute, useToasts } from './app';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { backend, dismissToast, nav, online, toast, useMe, useRoute, useToasts, useWallet } from './app';
 import type { Profile } from './backend/types';
 import { sfx } from './game/sfx';
 import Friends from './screens/Friends';
-import GamePage, { Practice } from './screens/GamePage';
+const GamePage = lazy(() => import('./screens/GamePage'));
+const Practice = lazy(() => import('./screens/GamePage').then((m) => ({ default: m.Practice })));
 import Home from './screens/Home';
 import Onboarding from './screens/Onboarding';
 import ProfileScreen from './screens/Profile';
-import Room from './screens/Room';
-import Studio from './screens/Studio';
+const Room = lazy(() => import('./screens/Room'));
+const Shop = lazy(() => import('./screens/Shop'));
+import { Gem } from './ui/Gem';
+const Studio = lazy(() => import('./screens/Studio'));
 import { AvatarIcon } from './ui/common';
+import { Logo } from './ui/Logo';
 
 export default function App() {
   const me = useMe();
@@ -27,6 +31,7 @@ export default function App() {
     });
     inbox.on('friend', (p: { kind: string; name: string }) => {
       sfx.pop();
+      backend.touch?.();
       toast(p.kind === 'request' ? `${p.name} sent you a friend request` : `${p.name} accepted your friend request 🎉`, p.kind === 'request' ? { label: 'View', run: () => nav('/friends') } : undefined);
     });
     void inbox.subscribe();
@@ -44,7 +49,9 @@ export default function App() {
     <div className={`app ${fullscreen ? 'fullscreen' : ''}`}>
       {!fullscreen && <TopBar me={me} page={page ?? ''} />}
       <main>
-        <Screen page={page} arg={arg} me={me} />
+        <Suspense fallback={<Loading />}>
+          <Screen page={page} arg={arg} me={me} />
+        </Suspense>
       </main>
       {!fullscreen && <BottomNav page={page ?? ''} />}
       <div className="toasts" aria-live="polite">
@@ -86,6 +93,8 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
       return <Friends me={me} />;
     case 'me':
       return <ProfileScreen me={me} />;
+    case 'shop':
+      return <Shop me={me} />;
     default:
       return <Home me={me} />;
   }
@@ -94,6 +103,7 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
 const NAV = [
   { id: '', label: 'Play', icon: '🎮' },
   { id: 'studio', label: 'Create', icon: '🛠️' },
+  { id: 'shop', label: 'Shop', icon: '💎' },
   { id: 'friends', label: 'Friends', icon: '👥' },
   { id: 'me', label: 'Me', icon: '😎' },
 ];
@@ -110,8 +120,8 @@ function TopBar({ me, page }: { me: Profile; page: string }) {
   }, []);
   return (
     <header className="topbar">
-      <button className="brand" onClick={() => nav('/')}>
-        <span className="logo">◆</span> PlayForge
+      <button className="brand" onClick={() => nav('/')} aria-label="PlayForge home">
+        <Logo />
       </button>
       <nav className="top-nav">
         {NAV.map((n) => (
@@ -121,6 +131,7 @@ function TopBar({ me, page }: { me: Profile; page: string }) {
         ))}
       </nav>
       <div className="top-right">
+        <GemPill />
         {installEvt && (
           <button className="btn small" onClick={() => installEvt.prompt()}>
             📲 Install
@@ -145,5 +156,26 @@ function BottomNav({ page }: { page: string }) {
         </button>
       ))}
     </nav>
+  );
+}
+
+function GemPill() {
+  const { wallet } = useWallet();
+  return (
+    <button className={`gem-pill ${wallet?.canSpin ? 'pulse' : ''}`} onClick={() => nav('/shop')} aria-label="Gems and shop">
+      <Gem n={wallet?.gems ?? '…'} />
+      {wallet?.canSpin && <span className="spin-dot" title="Free spin ready!" />}
+    </button>
+  );
+}
+
+function Loading() {
+  return (
+    <div className="page center">
+      <div className="loader">
+        <div className="spinner" />
+        <span className="muted small">Loading…</span>
+      </div>
+    </div>
   );
 }
