@@ -6,6 +6,8 @@ import { disableTilt, enableTilt, getSettings, onSettings, setSettings } from '.
 import { isMuted, setMuted } from '../game/sfx';
 import { AvatarBuilder, InterestPicker } from './Onboarding';
 import { SiteLinks } from '../ui/SiteLinks';
+import { BadgeGrid, LevelChip, XpBar, useProgress } from '../ui/Progress';
+import { BADGES } from '../game/progress';
 
 export default function Profile({ me }: { me: P }) {
   const [avatar, setAvatar] = useState(me.avatar);
@@ -14,6 +16,7 @@ export default function Profile({ me }: { me: P }) {
   const settings = useSyncExternalStore(onSettings, getSettings);
   const [muted, setMutedState] = useState(isMuted());
   const [info, setInfo] = useState<AccountInfo | null>(null);
+  const [prog] = useProgress();
   useEffect(() => {
     void backend.accountInfo().then(setInfo).catch(() => {});
   }, [me.id]);
@@ -60,6 +63,43 @@ export default function Profile({ me }: { me: P }) {
           </>
         )}
       </div>
+      {prog && (
+        <div className="panel my-stats">
+          <div className="daily-level">
+            <LevelChip level={prog.level} className="big" />
+            <div className="daily-xp">
+              <XpBar xp={prog.xp} />
+              <span className="muted small">{prog.xp.toLocaleString()} XP total</span>
+            </div>
+          </div>
+          <div className="stat-row">
+            <div>
+              <b>{prog.games}</b>
+              <span className="muted small">Rounds</span>
+            </div>
+            <div>
+              <b>{prog.wins}</b>
+              <span className="muted small">Wins</span>
+            </div>
+            <div>
+              <b>{prog.totals.coins ?? 0}</b>
+              <span className="muted small">Coins</span>
+            </div>
+            <div>
+              <b>{prog.totals.kos ?? 0}</b>
+              <span className="muted small">KOs</span>
+            </div>
+            <div>
+              <b>🔥 {prog.bestStreak}</b>
+              <span className="muted small">Best streak</span>
+            </div>
+          </div>
+          <h2>
+            Badges <span className="muted small">{prog.badges.length}/{BADGES.length}</span>
+          </h2>
+          <BadgeGrid earned={prog.badges} />
+        </div>
+      )}
       <div className="panel">
         {!me.username && (
           <label className="field">

@@ -1,6 +1,7 @@
 import { createClient, type RealtimeChannel as SbChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type { GameDef } from '../game/types';
 import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
+import type { BoardRow, Progress, RoundReport, RoundReward } from '../game/progress';
 import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
@@ -500,6 +501,48 @@ export class SupabaseBackend implements Backend {
     const w = await this.rpc<Wallet>('claim_plus_gems', {});
     this.emit();
     return w;
+  }
+
+  /* ---------- levels, quests, leaderboards ---------- */
+
+  async myProgress() {
+    return await this.rpc<Progress>('my_progress', {});
+  }
+
+  async recordRound(r: RoundReport) {
+    const res = await this.rpc<RoundReward>('record_round', {
+      p_game: r.gameId,
+      p_mode: r.mode,
+      p_rank: r.rank,
+      p_players: r.players,
+      p_humans: r.humans,
+      p_coins: r.coins,
+      p_kos: r.kos,
+      p_quiz: r.quiz,
+      p_finished: r.finished,
+      p_score: r.score,
+      p_label: r.label,
+    });
+    this.emit();
+    return res;
+  }
+
+  async claimQuest(questId: string) {
+    const res = await this.rpc<{ progress: Progress; wallet: Wallet; levelUps: number; badgesNew: string[] }>('claim_quest', { p_quest: questId });
+    this.emit();
+    return res;
+  }
+
+  async gameLeaderboard(gameId: string) {
+    const { data, error } = await this.sb.rpc('game_leaderboard', { p_game: gameId });
+    if (error) throw new Error(error.message);
+    return (data ?? []) as BoardRow[];
+  }
+
+  async topPlayers(ids?: string[]) {
+    const { data, error } = await this.sb.rpc('top_players', { p_ids: ids ?? null });
+    if (error) throw new Error(error.message);
+    return (data ?? []) as BoardRow[];
   }
 
   async checkout(target: { packId?: string; itemId?: string; planId?: string }, payer: { phone: string; email?: string }) {

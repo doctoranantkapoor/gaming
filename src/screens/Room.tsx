@@ -6,6 +6,7 @@ import { sfx } from '../game/sfx';
 import { RoomClient } from '../net/room';
 import { AvatarIcon, Modal, Thumb } from '../ui/common';
 import Play3D from './Play3D';
+import { RoundRewards } from '../ui/Progress';
 
 export default function Room({ code, me }: { code: string; me: Profile }) {
   const client = useMemo(() => {
@@ -34,8 +35,6 @@ export default function Room({ code, me }: { code: string; me: Profile }) {
   return <Lobby client={client} me={me} />;
 }
 
-const rewarded = new Set<string>();
-
 function Results({ client }: { client: RoomClient }) {
   const snap = useSyncExternalStore(client.subscribe, client.getSnapshot);
   const results = snap.results!;
@@ -43,17 +42,6 @@ function Results({ client }: { client: RoomClient }) {
   useEffect(() => {
     if (mine?.rank === 1) sfx.win();
   }, [mine?.rank]);
-  // Small Gem reward for finishing a round (the server caps it per day).
-  const roundId = snap.round?.id;
-  useEffect(() => {
-    if (!mine || !roundId || rewarded.has(roundId)) return;
-    rewarded.add(roundId);
-    const before = backend.wallet().catch(() => null);
-    void before.then(async (w0) => {
-      const w1 = await backend.rewardRound().catch(() => null);
-      if (w0 && w1 && w1.gems > w0.gems) toast(`+${w1.gems - w0.gems} 💎 for playing!`);
-    });
-  }, [mine, roundId]);
   const podium = ['🥇', '🥈', '🥉'];
   return (
     <div className="results">
@@ -73,6 +61,7 @@ function Results({ client }: { client: RoomClient }) {
             </li>
           ))}
         </ol>
+        {mine && <RoundRewards round={snap.round} results={results} pid={client.pid} />}
         {snap.isHost ? (
           <div className="btn-row">
             <button className="btn primary big" onClick={() => client.startRound()}>

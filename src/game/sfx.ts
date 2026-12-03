@@ -80,6 +80,7 @@ export const sfx = {
     tone(80, 0.6, 'square', 0.06, -30, 0.05);
   },
   countdown: () => tone(440, 0.15, 'square', 0.05),
+  levelUp: () => [392, 523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.14, 'triangle', 0.06, 0, i * 0.07)),
 };
 
 /* Background music: a small procedural beat so rounds feel intense. */

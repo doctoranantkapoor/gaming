@@ -5,6 +5,7 @@ import type { GameDef } from '../game/types';
 import { CATEGORIES, MODE_INFO, STORY_CATEGORY, inCategory, type CategoryId } from '../game/types';
 import { publicRooms } from '../net/online';
 import { AvatarIcon, GameCard, Row } from '../ui/common';
+import { DailyPanel, TopPlayers } from '../ui/Progress';
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
 const catInfo = (id: CategoryId) => ALL_CATS.find((c) => c.id === id)!;
@@ -71,6 +72,8 @@ export default function Home({ me }: { me: Profile }) {
         </form>
       </section>
 
+      <DailyPanel />
+
       <section className="for-you">
         <div className="for-you-head">
           <div className="cat-picker" role="tablist" aria-label="Your kinds of game">
@@ -129,6 +132,7 @@ export default function Home({ me }: { me: Profile }) {
         </Row>
       )}
       {popular.length > 0 && <Row title="🔥 Popular in your games">{popular.map(card)}</Row>}
+      <TopPlayers meId={me.id} />
       {community.length > 0 && <Row title="New from creators">{community.map(card)}</Row>}
 
       <section className="row">

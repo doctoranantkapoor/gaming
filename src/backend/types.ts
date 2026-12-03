@@ -1,6 +1,7 @@
 import type { Avatar, Gender } from '../game/avatar';
 import type { CategoryId, GameDef } from '../game/types';
 import type { DailyDeal, GemPack, PlusPlan, ShopItem, Wallet } from '../game/shop';
+import type { BoardRow, Progress, RoundReport, RoundReward } from '../game/progress';
 
 export interface Profile {
   id: string;
@@ -139,6 +140,16 @@ export interface Backend {
   claimPlusGems(): Promise<Wallet>;
   /** After returning from the payment page: credits the purchase if it was paid. */
   confirmPayment?(orderId: string): Promise<string>;
+
+  /* Levels, quests, badges, leaderboards */
+  myProgress(): Promise<Progress>;
+  /** Report your own result when a round ends: XP, quest progress, badges, personal best. */
+  recordRound(r: RoundReport): Promise<RoundReward>;
+  claimQuest(questId: string): Promise<{ progress: Progress; wallet: Wallet; levelUps: number; badgesNew: string[] }>;
+  /** Best scores for one game (top 10). */
+  gameLeaderboard(gameId: string): Promise<BoardRow[]>;
+  /** Highest-level players overall, or only among the given players. */
+  topPlayers(ids?: string[]): Promise<BoardRow[]>;
 
   /** A code to sign in to this same account on another device (online only). */
   loginCode?(): string | null;

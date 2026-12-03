@@ -2,6 +2,7 @@ import type { Avatar } from '../game/avatar';
 import { buildLevel, knockback, lavaHeight, onHill, padUnder, punchHits, touching, type Level, type StepEvent } from '../game/engine';
 import { Bot, isBot, makeBotProfiles, type BotView, type Target } from '../game/bots';
 import { NavGraph } from '../game/nav';
+import { boardScore, type RoundReport } from '../game/progress';
 import { MAX_STORY_BEATS, PAD_LETTERS, STORY_BEAT_MS, cellCoords, type GameDef, type GameMode } from '../game/types';
 import type { PresenceEntry, Profile, RealtimeChannel } from '../backend/types';
 import { uid } from '../backend/local';
@@ -224,6 +225,32 @@ export function computeResults(r: Round, now: number): ResultRow[] {
     const who = r.roster[row.pid];
     return { pid: row.pid, userId: who?.userId ?? '', name: who?.name ?? '?', avatar: who!.avatar, value: row.value, rank };
   });
+}
+
+/** What one player did this round, for XP, quests and the game's leaderboard. */
+export function roundReport(r: Round, results: ResultRow[], pid: string): RoundReport | null {
+  const mine = results.find((x) => x.pid === pid);
+  if (!mine || !r.participants.includes(pid)) return null;
+  const mode = r.game.mode;
+  const scores = r.scores[pid] ?? 0;
+  const fin = r.finished.find((f) => f.pid === pid);
+  const coins = r.coins[pid] ?? 0;
+  const kos = mode === 'quiz' ? 0 : scores;
+  const quiz = mode === 'quiz' ? scores : 0;
+  const best = boardScore(mode, { coins, kos, quiz, finishMs: fin ? fin.ms : null, hillMs: r.hillMs?.[pid] ?? 0, questions: r.game.questions.length });
+  return {
+    gameId: r.game.id,
+    mode,
+    rank: mine.rank,
+    players: r.participants.length,
+    humans: r.participants.filter((p) => !isBot(p)).length,
+    coins,
+    kos,
+    quiz,
+    finished: !!fin,
+    score: best?.score ?? null,
+    label: best?.label ?? null,
+  };
 }
 
 function shuffle<T>(a: T[]): T[] {

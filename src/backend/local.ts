@@ -1,5 +1,6 @@
 import type { GameDef } from '../game/types';
 import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, PLUS_PLANS, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, localDailyDeal, rollWheel, type Wallet } from '../game/shop';
+import { applyRound, claimLocalQuest, emptyLocalProgress, levelOf, rollDay, toProgress, type BoardRow, type LocalProgress, type RoundReport } from '../game/progress';
 import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PlayerMatch, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
@@ -227,6 +228,8 @@ const K = {
   wallets: 'pf:wallets',
   last: 'pf:last',
   me: 'pf:me',
+  progress: 'pf:progress',
+  scores: 'pf:scores',
 };
 
 interface LW {
@@ -688,6 +691,73 @@ export class LocalBackend implements Backend {
 
   async gemPacks() {
     return GEM_PACKS;
+  }
+
+  /* levels, quests, leaderboards (offline: kept on this device) */
+
+  private allProgress(): Record<string, LocalProgress> {
+    return this.read(K.progress, {} as Record<string, LocalProgress>);
+  }
+
+  private myProgressRec() {
+    const me = this.me();
+    const all = this.allProgress();
+    all[me.id] = { ...emptyLocalProgress(), ...all[me.id] };
+    return { all, p: all[me.id], me };
+  }
+
+  async myProgress() {
+    const { p, me } = this.myProgressRec();
+    rollDay(p, new Date());
+    return toProgress(p, me.id, new Date());
+  }
+
+  async recordRound(r: RoundReport) {
+    const { all, p, me } = this.myProgressRec();
+    const reward = applyRound(p, r, me.id, new Date());
+    if (reward.gems > 0) {
+      const { all: wAll, w } = this.myWallet();
+      w.gems += reward.gems;
+      this.write(K.wallets, wAll);
+    }
+    if (reward.gained > 0 && r.score != null && r.label != null && r.gameId) {
+      const scores = this.read(K.scores, {} as Record<string, Record<string, { score: number; label: string; at: number }>>);
+      const g = (scores[r.gameId] ??= {});
+      if (!g[me.id] || r.score > g[me.id].score) g[me.id] = { score: r.score, label: r.label, at: Date.now() };
+      this.write(K.scores, scores);
+    }
+    this.write(K.progress, all);
+    return reward;
+  }
+
+  async claimQuest(questId: string) {
+    const { all, p, me } = this.myProgressRec();
+    const res = claimLocalQuest(p, questId, me.id, new Date());
+    this.write(K.progress, all);
+    const { all: wAll, w } = this.myWallet();
+    w.gems += res.gems;
+    this.write(K.wallets, wAll);
+    return { progress: toProgress(p, me.id, new Date()), wallet: this.toWallet(w), levelUps: res.levelUps, badgesNew: res.badgesNew };
+  }
+
+  async gameLeaderboard(gameId: string): Promise<BoardRow[]> {
+    const scores = this.read(K.scores, {} as Record<string, Record<string, { score: number; label: string; at: number }>>)[gameId] ?? {};
+    const profiles = this.profiles();
+    const prog = this.allProgress();
+    return Object.entries(scores)
+      .filter(([id]) => profiles[id])
+      .sort((a, b) => b[1].score - a[1].score || a[1].at - b[1].at)
+      .slice(0, 10)
+      .map(([id, s]) => ({ userId: id, name: profiles[id].name, avatar: profiles[id].avatar, level: levelOf(prog[id]?.xp ?? 0), score: s.score, label: s.label }));
+  }
+
+  async topPlayers(ids?: string[]): Promise<BoardRow[]> {
+    const profiles = this.profiles();
+    return Object.entries(this.allProgress())
+      .filter(([id, p]) => profiles[id] && p.xp > 0 && (!ids || ids.includes(id)))
+      .sort((a, b) => b[1].xp - a[1].xp)
+      .slice(0, 20)
+      .map(([id, p]) => ({ userId: id, name: profiles[id].name, avatar: profiles[id].avatar, level: levelOf(p.xp), xp: p.xp, wins: p.wins }));
   }
 
   /* realtime */

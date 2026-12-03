@@ -450,7 +450,7 @@ function Editor({ initial, fresh = false }: { initial: GameDef; fresh?: boolean 
       </div>
     );
 
-  if (testing) return <SoloRun game={{ ...def, title: def.title || 'Test' }} me={me} onExit={() => setTesting(false)} exitLabel="Back to Studio" bots={0} />;
+  if (testing) return <SoloRun game={{ ...def, title: def.title || 'Test' }} me={me} onExit={() => setTesting(false)} exitLabel="Back to Studio" bots={0} rewards={false} />;
 
   const set = (p: Partial<GameDef>) => setDef((d) => ({ ...d, ...p }));
   const tabs: [Tab, string][] = [

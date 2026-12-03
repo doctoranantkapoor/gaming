@@ -9,6 +9,7 @@ import { publicRooms } from '../net/online';
 import { RoomClient } from '../net/room';
 import { AvatarIcon, Thumb } from '../ui/common';
 import Play3D from './Play3D';
+import { GameBoard, RoundRewards } from '../ui/Progress';
 
 export default function GamePage({ id, me }: { id: string; me: Profile }) {
   const [game, setGame] = useState<GameDef | null | undefined>(undefined);
@@ -69,6 +70,7 @@ export default function GamePage({ id, me }: { id: string; me: Profile }) {
         </div>
       </div>
       {(game.passes?.length ?? 0) > 0 && <Passes game={game} />}
+      <GameBoard gameId={game.id} mode={game.mode} meId={me.id} />
       <section className="panel">
         <h2>Servers</h2>
         {servers.length === 0 ? (
@@ -150,8 +152,10 @@ export function Practice({ id, me }: { id: string; me: Profile }) {
   return <SoloRun game={game} me={me} onExit={() => nav(`/game/${id}`)} />;
 }
 
-export function SoloRun({ game, me, onExit, exitLabel, bots = 3 }: { game: GameDef; me: Profile; onExit: () => void; exitLabel?: string; bots?: number }) {
-  const client = useMemo(() => new RoomClient({ code: 'SOLO', me, channel: new OfflineChannel(), game, bots }), [game, me, bots]);
+export function SoloRun({ game, me, onExit, exitLabel, bots = 3, rewards = true }: { game: GameDef; me: Profile; onExit: () => void; exitLabel?: string; bots?: number; rewards?: boolean }) {
+  // Keyed on ids so a profile refresh (e.g. after Gems/XP are saved) doesn't restart the round.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const client = useMemo(() => new RoomClient({ code: 'SOLO', me, channel: new OfflineChannel(), game, bots }), [game.id, me.id, bots]);
   useEffect(() => {
     void client.start().then(() => client.startRound());
     return () => client.destroy();
@@ -182,6 +186,7 @@ export function SoloRun({ game, me, onExit, exitLabel, bots = 3 }: { game: GameD
               ))}
             </ol>
           )}
+          {rewards && mine && <RoundRewards round={snap.round} results={results} pid={client.pid} />}
           <div className="btn-row">
             <button className="btn primary big" onClick={() => client.startRound()}>
               ↻ Play again
