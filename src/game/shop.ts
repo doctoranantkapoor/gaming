@@ -7,6 +7,8 @@ export interface ShopItem {
   price: number;
   /** Free for PlayForge Plus members only. */
   plus_only?: boolean;
+  /** Only from the Forge Pass (can't be bought). */
+  pass_only?: boolean;
 }
 
 /* ---------------- PlayForge Plus ---------------- */
@@ -32,6 +34,7 @@ export const PLUS_PERKS: { icon: string; title: string; text: string }[] = [
   { icon: '🎁', title: 'Double daily reward', text: '10 free Gems a day instead of 5.' },
   { icon: '✨', title: 'Exclusive Plus Aura', text: 'A golden aura only members can wear.' },
   { icon: '⭐', title: 'Gold PLUS name tag', text: 'Everyone sees you’re Plus in every game.' },
+  { icon: '🎟️', title: 'Forge Pass Premium included', text: 'Every month’s premium rewards, free while you’re a member.' },
 ];
 
 export function isPlus(w: Wallet | null | undefined, now = Date.now()): boolean {
@@ -115,6 +118,9 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: 'hat:wizard', name: 'Wizard hat', kind: 'hat', price: 300 },
   { id: 'hat:crown', name: 'Golden crown', kind: 'hat', price: 450 },
   { id: 'hat:halo', name: 'Halo', kind: 'hat', price: 600 },
+  { id: 'hat:flame', name: 'Flame crown', kind: 'hat', price: 999, pass_only: true },
+  { id: 'hat:viking', name: 'Viking helmet', kind: 'hat', price: 999, pass_only: true },
+  { id: 'hat:star', name: 'Star halo', kind: 'hat', price: 999, pass_only: true },
   { id: 'figure:elf', name: 'Forest Elf', kind: 'figure', price: 700 },
   { id: 'figure:robot', name: 'Robot', kind: 'figure', price: 800 },
   { id: 'figure:ninja', name: 'Ninja', kind: 'figure', price: 900 },
@@ -159,7 +165,7 @@ export function rollWheel(r = Math.random()): number {
 
 /** Same rule as the server: one paid hat at 30% off, changing every day. */
 export function localDailyDeal(now = new Date()): DailyDeal {
-  const paid = SHOP_ITEMS.filter((i) => i.price > 0).sort((a, b) => a.id.localeCompare(b.id));
+  const paid = SHOP_ITEMS.filter((i) => i.price > 0 && !i.pass_only).sort((a, b) => a.id.localeCompare(b.id));
   const start = new Date(now.getFullYear(), 0, 0);
   const doy = Math.floor((now.getTime() - start.getTime()) / 86400000);
   const item = paid[doy % paid.length];

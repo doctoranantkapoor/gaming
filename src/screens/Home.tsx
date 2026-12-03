@@ -6,6 +6,7 @@ import { CATEGORIES, MODE_INFO, STORY_CATEGORY, inCategory, type CategoryId } fr
 import { publicRooms } from '../net/online';
 import { AvatarIcon, GameCard, Row } from '../ui/common';
 import { DailyPanel, TopPlayers } from '../ui/Progress';
+import { PassStrip } from './Pass';
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
 const catInfo = (id: CategoryId) => ALL_CATS.find((c) => c.id === id)!;
@@ -73,6 +74,7 @@ export default function Home({ me }: { me: Profile }) {
       </section>
 
       <DailyPanel />
+      <PassStrip />
 
       <section className="for-you">
         <div className="for-you-head">

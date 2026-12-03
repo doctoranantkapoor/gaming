@@ -12,6 +12,7 @@ import ProfileScreen from './screens/Profile';
 const Room = lazy(() => import('./screens/Room'));
 const Shop = lazy(() => import('./screens/Shop'));
 const Plus = lazy(() => import('./screens/Plus'));
+const Pass = lazy(() => import('./screens/Pass'));
 import { Gem } from './ui/Gem';
 const Studio = lazy(() => import('./screens/Studio'));
 import { AvatarIcon } from './ui/common';
@@ -119,6 +120,8 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
       return <Shop me={me} />;
     case 'plus':
       return <Plus me={me} />;
+    case 'pass':
+      return <Pass me={me} />;
     default:
       return <Home me={me} />;
   }

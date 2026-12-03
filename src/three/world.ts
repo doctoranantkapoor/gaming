@@ -170,6 +170,48 @@ function buildHat(a: Avatar, bodyMat: THREE.Material): THREE.Object3D {
       add(new THREE.TorusGeometry(0.4, 0.04, 8, 24, Math.PI), mat, 0, -0.15, 0);
       for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.13, 0.13, 0.1, 16), mat, s * 0.4, -0.2, 0, 0, 0, Math.PI / 2);
       break;
+    case 'flame': {
+      add(new THREE.CylinderGeometry(0.29, 0.29, 0.1, 20, 1, true), gold, 0, 0.03, 0);
+      const fire = (c: string, i: number) => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: i, transparent: true, opacity: 0.92 });
+      const outer = fire('#ff5a1f', 1.6);
+      const inner = fire('#ffd43b', 2.2);
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        add(new THREE.ConeGeometry(0.08, 0.3 + (i % 2) * 0.12, 8), outer, Math.sin(ang) * 0.22, 0.2 + (i % 2) * 0.06, Math.cos(ang) * 0.22);
+      }
+      add(new THREE.ConeGeometry(0.12, 0.42, 10), outer, 0, 0.26, 0);
+      add(new THREE.ConeGeometry(0.07, 0.26, 8), inner, 0, 0.2, 0);
+      break;
+    }
+    case 'viking': {
+      const metal = new THREE.MeshStandardMaterial({ color: '#9aa4b2', metalness: 0.7, roughness: 0.3 });
+      add(new THREE.SphereGeometry(0.33, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), metal, 0, -0.03, 0);
+      add(new THREE.TorusGeometry(0.33, 0.03, 8, 28), mat, 0, -0.02, 0, Math.PI / 2);
+      const horn = new THREE.MeshStandardMaterial({ color: '#f1f3f5', roughness: 0.4 });
+      for (const sd of [-1, 1]) {
+        add(new THREE.ConeGeometry(0.07, 0.34, 12), horn, sd * 0.36, 0.08, 0, 0, 0, -sd * 1.1);
+        add(new THREE.ConeGeometry(0.045, 0.2, 10), horn, sd * 0.47, 0.27, 0, 0, 0, -sd * 0.25);
+      }
+      break;
+    }
+    case 'star': {
+      const shape = new THREE.Shape();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 ? 0.07 : 0.17;
+        const ang = Math.PI / 2 + (i * Math.PI) / 5;
+        if (i) shape.lineTo(Math.cos(ang) * r, Math.sin(ang) * r);
+        else shape.moveTo(Math.cos(ang) * r, Math.sin(ang) * r);
+      }
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.05, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015, bevelSegments: 1 });
+      geo.center();
+      add(geo, new THREE.MeshStandardMaterial({ color: '#ffd43b', emissive: '#ffb627', emissiveIntensity: 1.6, metalness: 0.4, roughness: 0.3 }), 0, 0.42, 0);
+      add(
+        new THREE.TorusGeometry(0.24, 0.025, 8, 32),
+        new THREE.MeshStandardMaterial({ color: '#fff3a0', emissive: '#ffe066', emissiveIntensity: 1.8 }),
+        0, 0.26, 0, Math.PI / 2,
+      );
+      break;
+    }
     case 'tophat':
       add(new THREE.CylinderGeometry(0.4, 0.4, 0.04, 24), mat, 0, 0, 0);
       add(new THREE.CylinderGeometry(0.26, 0.26, 0.42, 24), mat, 0, 0.22, 0);

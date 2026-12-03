@@ -2,6 +2,7 @@ import { createClient, type RealtimeChannel as SbChannel, type SupabaseClient } 
 import type { GameDef } from '../game/types';
 import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
 import type { BoardRow, Progress, RoundReport, RoundReward } from '../game/progress';
+import type { PassClaim, SeasonPass } from '../game/pass';
 import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
@@ -543,6 +544,30 @@ export class SupabaseBackend implements Backend {
     const { data, error } = await this.sb.rpc('top_players', { p_ids: ids ?? null });
     if (error) throw new Error(error.message);
     return (data ?? []) as BoardRow[];
+  }
+
+  /* ---------- Forge Pass ---------- */
+
+  async myPass() {
+    return await this.rpc<SeasonPass>('my_pass', {});
+  }
+
+  async buyPremiumPass() {
+    const r = await this.rpc<{ pass: SeasonPass; wallet: Wallet }>('buy_premium_pass', {});
+    this.emit();
+    return r;
+  }
+
+  async buyPassTier() {
+    const r = await this.rpc<{ pass: SeasonPass; wallet: Wallet }>('buy_pass_tier', {});
+    this.emit();
+    return r;
+  }
+
+  async claimPass(tier: number | null, premium: boolean) {
+    const r = await this.rpc<PassClaim & { wallet: Wallet }>('claim_pass', { p_tier: tier, p_premium: premium });
+    this.emit();
+    return r;
   }
 
   async checkout(target: { packId?: string; itemId?: string; planId?: string }, payer: { phone: string; email?: string }) {

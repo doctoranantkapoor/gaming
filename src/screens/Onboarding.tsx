@@ -6,6 +6,7 @@ import {
   humanParts, randomAvatar, type Avatar, type Gender,
 } from '../game/avatar';
 import { formatINR, itemPrice, ownsFigure, ownsItem } from '../game/shop';
+import { PASS_ONLY_ITEMS } from '../game/pass';
 import { BUILTIN_GAMES } from '../game/builtins';
 import { CATEGORIES, STORY_CATEGORY, inCategory, type CategoryId } from '../game/types';
 import { AvatarIcon } from '../ui/common';
@@ -141,17 +142,24 @@ export function AvatarBuilder({ value, onChange, name = '', gender }: { value: A
           {HATS.map((x) => {
             const isLocked = locked(`hat:${x.id}`);
             const price = itemPrice(`hat:${x.id}`);
+            const fromPass = PASS_ONLY_ITEMS.includes(`hat:${x.id}`);
             return (
               <button
                 type="button"
                 key={x.id}
                 className={`opt ${value.hat === x.id ? 'on' : ''} ${isLocked ? 'locked' : ''}`}
-                onClick={() => (isLocked ? lockedToast(x.name, price) : set({ hat: x.id }))}
-                title={isLocked ? `${x.name} — ${price} Gems` : x.name}
+                onClick={() =>
+                  isLocked
+                    ? fromPass
+                      ? toast(`${x.name} is a Forge Pass reward 🎟️`, signedIn ? { label: 'Open Pass', run: () => nav('/pass') } : undefined)
+                      : lockedToast(x.name, price)
+                    : set({ hat: x.id })
+                }
+                title={isLocked ? (fromPass ? `${x.name} — Forge Pass reward` : `${x.name} — ${price} Gems`) : x.name}
                 aria-label={`Hat: ${x.name}${isLocked ? ' (locked)' : ''}`}
               >
                 <AvatarIcon avatar={{ ...value, hat: x.id }} size={40} />
-                {isLocked && <LockedBadge price={price} />}
+                {isLocked && (fromPass ? <span className="lock">🎟️</span> : <LockedBadge price={price} />)}
               </button>
             );
           })}

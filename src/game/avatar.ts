@@ -5,7 +5,7 @@
  */
 
 export type FaceId = 'happy' | 'cool' | 'wink' | 'grr' | 'wow' | 'sleepy';
-export type HatId = 'none' | 'cap' | 'crown' | 'cat' | 'bow' | 'wizard' | 'halo' | 'horns' | 'headphones' | 'tophat';
+export type HatId = 'none' | 'cap' | 'crown' | 'cat' | 'bow' | 'wizard' | 'halo' | 'horns' | 'headphones' | 'tophat' | 'flame' | 'viking' | 'star';
 
 export type HairId = 'short' | 'long' | 'spiky' | 'ponytail' | 'afro' | 'bun' | 'bald';
 /** Body figures. 'boy'/'girl' are the free starting figure (set by the account's gender); the rest are bought. */
@@ -117,6 +117,9 @@ export const HATS: { id: HatId; name: string }[] = [
   { id: 'horns', name: 'Horns' },
   { id: 'headphones', name: 'Headphones' },
   { id: 'tophat', name: 'Top hat' },
+  { id: 'flame', name: 'Flame crown' },
+  { id: 'viking', name: 'Viking helmet' },
+  { id: 'star', name: 'Star halo' },
 ];
 
 export function randomAvatar(style: 'blob' | 'human' = 'human', gender?: Gender): Avatar {
@@ -479,6 +482,61 @@ function drawBlob(ctx: CanvasRenderingContext2D, a: Avatar, x: number, y: number
       ctx.fillStyle = '#ff4d6d';
       ctx.fillRect(x + s * 0.24, y - s * 0.06, s * 0.52, s * 0.07);
       break;
+    case 'flame': {
+      const tongue = (cx: number, h: number, col: string) => {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(x + s * (cx - 0.12), y + s * 0.08);
+        ctx.quadraticCurveTo(x + s * (cx - 0.15), y - s * h * 0.45, x + s * cx, y - s * h);
+        ctx.quadraticCurveTo(x + s * (cx + 0.15), y - s * h * 0.45, x + s * (cx + 0.12), y + s * 0.08);
+        ctx.closePath();
+        ctx.fill();
+      };
+      tongue(0.28, 0.24, '#ff7a1a');
+      tongue(0.72, 0.24, '#ff7a1a');
+      tongue(0.5, 0.4, '#ff3d1f');
+      tongue(0.5, 0.2, '#ffd43b');
+      ctx.fillStyle = '#ffd43b';
+      ctx.fillRect(x + s * 0.16, y + s * 0.02, s * 0.68, s * 0.09);
+      break;
+    }
+    case 'viking':
+      ctx.fillStyle = '#f1f3f5';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(x + s * (0.5 + side * 0.28), y + s * 0.02);
+        ctx.quadraticCurveTo(x + s * (0.5 + side * 0.56), y - s * 0.02, x + s * (0.5 + side * 0.5), y - s * 0.34);
+        ctx.quadraticCurveTo(x + s * (0.5 + side * 0.44), y - s * 0.1, x + s * (0.5 + side * 0.2), y - s * 0.06);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#9aa4b2';
+      ctx.beginPath();
+      ctx.ellipse(x + s * 0.5, y + s * 0.12, s * 0.38, s * 0.3, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = hc;
+      ctx.fillRect(x + s * 0.12, y + s * 0.04, s * 0.76, s * 0.08);
+      break;
+    case 'star': {
+      ctx.save();
+      ctx.shadowColor = '#ffe066';
+      ctx.shadowBlur = s * 0.15;
+      ctx.fillStyle = '#ffd43b';
+      ctx.beginPath();
+      const cx = x + s * 0.5;
+      const cy = y - s * 0.2;
+      for (let i = 0; i < 10; i++) {
+        const r = (i % 2 ? 0.08 : 0.19) * s;
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        ctx[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
     default:
       break;
   }

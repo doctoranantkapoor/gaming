@@ -1,6 +1,7 @@
 import type { GameDef } from '../game/types';
 import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, PLUS_PLANS, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, localDailyDeal, rollWheel, type Wallet } from '../game/shop';
 import { applyRound, claimLocalQuest, emptyLocalProgress, levelOf, rollDay, toProgress, type BoardRow, type LocalProgress, type RoundReport } from '../game/progress';
+import { PASS_PRICE, PASS_TIERS, PASS_TIER_PRICE, PASS_TIER_XP, claimLocal, freshLocalPass, toSeasonPass, type LocalPass } from '../game/pass';
 import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PlayerMatch, PresenceEntry, Profile, RealtimeChannel } from './types';
 
 /**
@@ -230,6 +231,7 @@ const K = {
   me: 'pf:me',
   progress: 'pf:progress',
   scores: 'pf:scores',
+  pass: 'pf:pass',
 };
 
 interface LW {
@@ -715,6 +717,7 @@ export class LocalBackend implements Backend {
   async recordRound(r: RoundReport) {
     const { all, p, me } = this.myProgressRec();
     const reward = applyRound(p, r, me.id, new Date());
+    this.addPassXp(reward.gained);
     if (reward.gems > 0) {
       const { all: wAll, w } = this.myWallet();
       w.gems += reward.gems;
@@ -732,8 +735,10 @@ export class LocalBackend implements Backend {
 
   async claimQuest(questId: string) {
     const { all, p, me } = this.myProgressRec();
+    const xpBefore = p.xp;
     const res = claimLocalQuest(p, questId, me.id, new Date());
     this.write(K.progress, all);
+    this.addPassXp(p.xp - xpBefore);
     const { all: wAll, w } = this.myWallet();
     w.gems += res.gems;
     this.write(K.wallets, wAll);
@@ -758,6 +763,61 @@ export class LocalBackend implements Backend {
       .sort((a, b) => b[1].xp - a[1].xp)
       .slice(0, 20)
       .map(([id, p]) => ({ userId: id, name: profiles[id].name, avatar: profiles[id].avatar, level: levelOf(p.xp), xp: p.xp, wins: p.wins }));
+  }
+
+  /* Forge Pass (offline: kept on this device, no Plus) */
+
+  private passRec() {
+    const me = this.me();
+    const all = this.read(K.pass, {} as Record<string, LocalPass>);
+    all[me.id] = freshLocalPass(all[me.id], new Date());
+    return { all, p: all[me.id] };
+  }
+
+  private addPassXp(xp: number) {
+    if (xp <= 0) return;
+    const { all, p } = this.passRec();
+    p.xp += xp;
+    this.write(K.pass, all);
+  }
+
+  async myPass() {
+    return toSeasonPass(this.passRec().p, new Date());
+  }
+
+  async buyPremiumPass() {
+    const { all, p } = this.passRec();
+    if (p.premium) throw new Error('already_premium');
+    const { all: wAll, w } = this.myWallet();
+    if (w.gems < PASS_PRICE) throw new Error('not_enough_gems');
+    w.gems -= PASS_PRICE;
+    p.premium = true;
+    this.write(K.wallets, wAll);
+    this.write(K.pass, all);
+    return { pass: toSeasonPass(p, new Date()), wallet: this.toWallet(w) };
+  }
+
+  async buyPassTier() {
+    const { all, p } = this.passRec();
+    if (p.xp >= PASS_TIERS * PASS_TIER_XP) throw new Error('max_tier');
+    const { all: wAll, w } = this.myWallet();
+    if (w.gems < PASS_TIER_PRICE) throw new Error('not_enough_gems');
+    w.gems -= PASS_TIER_PRICE;
+    p.xp = Math.min(PASS_TIERS * PASS_TIER_XP, (Math.floor(p.xp / PASS_TIER_XP) + 1) * PASS_TIER_XP);
+    this.write(K.wallets, wAll);
+    this.write(K.pass, all);
+    return { pass: toSeasonPass(p, new Date()), wallet: this.toWallet(w) };
+  }
+
+  async claimPass(tier: number | null, premium: boolean) {
+    const { all, p } = this.passRec();
+    const { all: wAll, w } = this.myWallet();
+    const res = claimLocal(p, new Date(), tier, premium, (id) => w.owned.includes(id));
+    w.gems += res.gems;
+    w.owned.push(...res.items);
+    this.write(K.wallets, wAll);
+    this.write(K.pass, all);
+    return { ...res, pass: toSeasonPass(p, new Date()), wallet: this.toWallet(w) };
   }
 
   /* realtime */

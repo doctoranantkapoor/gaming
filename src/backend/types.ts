@@ -2,6 +2,7 @@ import type { Avatar, Gender } from '../game/avatar';
 import type { CategoryId, GameDef } from '../game/types';
 import type { DailyDeal, GemPack, PlusPlan, ShopItem, Wallet } from '../game/shop';
 import type { BoardRow, Progress, RoundReport, RoundReward } from '../game/progress';
+import type { PassClaim, SeasonPass } from '../game/pass';
 
 export interface Profile {
   id: string;
@@ -150,6 +151,13 @@ export interface Backend {
   gameLeaderboard(gameId: string): Promise<BoardRow[]>;
   /** Highest-level players overall, or only among the given players. */
   topPlayers(ids?: string[]): Promise<BoardRow[]>;
+
+  /* Forge Pass (monthly season pass) */
+  myPass(): Promise<SeasonPass>;
+  buyPremiumPass(): Promise<{ pass: SeasonPass; wallet: Wallet }>;
+  buyPassTier(): Promise<{ pass: SeasonPass; wallet: Wallet }>;
+  /** Claim one reward, or everything available when tier is null. */
+  claimPass(tier: number | null, premium: boolean): Promise<PassClaim & { wallet: Wallet }>;
 
   /** A code to sign in to this same account on another device (online only). */
   loginCode?(): string | null;

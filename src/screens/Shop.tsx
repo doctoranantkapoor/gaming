@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { PassStrip } from './Pass';
 import { backend, nav, toast, useWallet } from '../app';
 import type { Profile } from '../backend/types';
 import { feel } from '../game/fx';
@@ -44,11 +45,11 @@ function Catalog({ me, owned, gems, deal, onBuyGems, onBuyMoney, wallet }: {
   onBuyMoney: (id: string) => void;
 }) {
   const [kind, setKind] = useState<ItemKind>('figure');
-  const items = SHOP_ITEMS.filter((i) => i.kind === kind && i.price > 0);
+  const items = SHOP_ITEMS.filter((i) => i.kind === kind && i.price > 0 && !i.pass_only);
   const plus = isPlus(wallet);
   const [sel, setSel] = useState<string>(items[0]?.id ?? '');
   useEffect(() => {
-    setSel(SHOP_ITEMS.find((i) => i.kind === kind && i.price > 0)?.id ?? '');
+    setSel(SHOP_ITEMS.find((i) => i.kind === kind && i.price > 0 && !i.pass_only)?.id ?? '');
   }, [kind]);
   const item = SHOP_ITEMS.find((i) => i.id === sel);
   const price = item ? memberPrice(deal?.itemId === item.id ? deal.dealPrice : item.price, plus) : 0;
@@ -187,6 +188,7 @@ export default function Shop({ me }: { me: Profile }) {
           <Gem n={wallet?.gems ?? '…'} big />
         </div>
       </div>
+      <PassStrip />
 
       <div className="shop-grid">
         <section className="panel wheel-panel">

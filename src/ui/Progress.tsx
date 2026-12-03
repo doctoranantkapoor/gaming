@@ -142,6 +142,7 @@ const rewarded = new Set<string>();
 export function RoundRewards({ round, results, pid }: { round: Round | null; results: ResultRow[]; pid: string }) {
   const [res, setRes] = useState<{ reward: RoundReward; fromXp: number; roundGems: number } | null>(null);
   const [prog, setProg] = useState<Progress | null>(null);
+  const [passUp, setPassUp] = useState(0);
   const roundId = round?.id;
   useEffect(() => {
     if (!round || !roundId || rewarded.has(roundId)) return;
@@ -151,6 +152,7 @@ export function RoundRewards({ round, results, pid }: { round: Round | null; res
     void (async () => {
       const w0 = await backend.wallet().catch(() => null);
       const before = await backend.myProgress().catch(() => null);
+      const pass0 = await backend.myPass().catch(() => null);
       const w1 = await backend.rewardRound().catch(() => null);
       const roundGems = w0 && w1 ? Math.max(0, w1.gems - w0.gems) : 0;
       const reward = await backend.recordRound(rep).catch(() => null);
@@ -158,6 +160,8 @@ export function RoundRewards({ round, results, pid }: { round: Round | null; res
         if (roundGems) toast(`+${roundGems} 💎 for playing!`);
         return;
       }
+      const pass1 = reward.gained > 0 ? await backend.myPass().catch(() => null) : null;
+      setPassUp(pass0 && pass1 && pass1.tier > pass0.tier ? pass1.tier : 0);
       setRes({ reward, fromXp: before?.xp ?? reward.progress.xp - reward.gained, roundGems });
       setProg(reward.progress);
       if (reward.levelUps > 0) setTimeout(() => sfx.levelUp(), 700);
@@ -183,6 +187,11 @@ export function RoundRewards({ round, results, pid }: { round: Round | null; res
         <div className="level-up">
           ⬆ LEVEL UP! You’re now level {p.level} <span className="muted">(+{reward.levelUps * 5} 💎)</span>
         </div>
+      )}
+      {passUp > 0 && (
+        <button className="pass-up" onClick={() => nav('/pass')}>
+          🎟️ Forge Pass tier {passUp} reached! <b>Claim rewards →</b>
+        </button>
       )}
       {reward.badgesNew.map((b) => {
         const info = BADGES.find((x) => x.id === b);
