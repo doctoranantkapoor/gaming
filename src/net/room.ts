@@ -20,6 +20,9 @@ export const TAG_COOLDOWN_MS = 1500;
 export const PUNCH_DAMAGE = 14;
 export const MAX_HP = 100;
 export const HOST_GRACE_MS = 1500;
+/** Quick reactions players can pop over their head (keys 1-8). */
+export const EMOTES = ['👋', '😂', '😎', '😡', '😭', '👍', '❤️', 'GG'] as const;
+const EMOTE_GAP_MS = 1200;
 
 export interface RoomPlayer {
   pid: string;
@@ -103,6 +106,7 @@ export type GameEvent =
   | { type: 'life'; pid: string; lives: number; out: boolean }
   | { type: 'question'; index: number }
   | { type: 'reveal'; index: number; correct: string; right: string[] }
+  | { type: 'emote'; pid: string; emote: string }
   | { type: 'end' };
 
 export interface RemotePlayer {
@@ -315,6 +319,7 @@ export class RoomClient {
   private nav: NavGraph | null = null;
   private botAcc = 0;
   private botPosSent = 0;
+  private lastEmote: Record<string, number> = {};
 
   constructor(private opts: RoomOptions) {
     this.code = opts.code;
@@ -342,6 +347,7 @@ export class RoomClient {
     on('tag', (p) => this.applyTag(p.from, p.to));
     on('hit', (p) => this.applyHit(p.from, p.to, p.dx, p.dz, p.hp));
     on('ko', (p) => this.applyKo(p.pid, p.by, p.scores));
+    on('emote', (p) => this.applyEmote(p?.pid, p?.e));
     on('life', (p) => this.applyLife(p.pid, p.lives));
     on('hill', (p) => this.applyHill(p.pid, p.ms));
     on('q', (p) => this.applyQuestion(p));
@@ -375,6 +381,34 @@ export class RoomClient {
   };
 
   getSnapshot = () => this.snap;
+
+  /** Pop a quick reaction over your character (everyone in the round sees it). */
+  sendEmote(emote: string): boolean {
+    if (!this.round || !this.applyEmote(this.pid, emote)) return false;
+    this.bcast('emote', { pid: this.pid, e: emote });
+    return true;
+  }
+
+  private applyEmote(pid: unknown, emote: unknown): boolean {
+    if (typeof pid !== 'string' || typeof emote !== 'string' || !(EMOTES as readonly string[]).includes(emote)) return false;
+    const r = this.round;
+    if (!r || !r.participants.includes(pid)) return false;
+    const now = Date.now();
+    if (now - (this.lastEmote[pid] ?? 0) < EMOTE_GAP_MS) return false;
+    this.lastEmote[pid] = now;
+    this.emitGame({ type: 'emote', pid, emote });
+    return true;
+  }
+
+  /** Computer players sometimes react, like real players do. */
+  private botEmote(pid: string, chance: number, pick: readonly string[]) {
+    if (Math.random() > chance) return;
+    const e = pick[Math.floor(Math.random() * pick.length)];
+    setTimeout(() => {
+      if (this.destroyed || !this.round?.participants.includes(pid)) return;
+      if (this.applyEmote(pid, e)) this.bcast('emote', { pid, e });
+    }, 300 + Math.random() * 700);
+  }
 
   onGameEvent(cb: (e: GameEvent) => void) {
     this.gameListeners.add(cb);
@@ -800,6 +834,8 @@ export class RoomClient {
     this.bcast('ko', { pid, by, scores });
     this.applyKo(pid, by, scores);
     this.loseLife(pid);
+    if (by && isBot(by)) this.botEmote(by, 0.35, ['😂', '😎', 'GG']);
+    if (isBot(pid)) this.botEmote(pid, 0.25, ['😡', '😭']);
   }
 
   /** Only matters when the game has lives: count down, and put the player out at zero. */
@@ -915,6 +951,7 @@ export class RoomClient {
           if (g.mode === 'race' && !bot.finished) {
             bot.finished = true;
             this.handleReq(bot.pid, 'finish', { ms: elapsed });
+            this.botEmote(bot.pid, 0.5, ['😎', '👋', 'GG']);
           }
           break;
         case 'attack':

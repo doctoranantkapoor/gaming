@@ -7,7 +7,7 @@ import { setHeartbeatHandler, sfx, startMusic, stopMusic, thunder } from '../gam
 import { ANSWER_COLORS, MODE_INFO, MOOD_INFO, PAD_LETTERS, STORY_BEAT_MS, cellCoords } from '../game/types';
 import { FollowCamera, WorldView } from '../three/world';
 import { backend } from '../app';
-import { MAX_HP, type RoomClient, type RoomSnapshot } from '../net/room';
+import { EMOTES, MAX_HP, type RoomClient, type RoomSnapshot } from '../net/room';
 import { AvatarIcon } from '../ui/common';
 
 const STEP = 1 / 60;
@@ -270,6 +270,10 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
           }
           break;
         }
+        case 'emote':
+          world.characters.get(e.pid)?.emote(e.emote);
+          sfx.pop();
+          break;
         case 'end':
           stopMusic();
           break;
@@ -278,6 +282,16 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
           break;
       }
     });
+
+    // Number keys 1-8 pop a quick reaction.
+    const onEmoteKey = (ev: KeyboardEvent) => {
+      const t = ev.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      const m = /^Digit([1-8])$/.exec(ev.code);
+      if (m && !ev.repeat) client.sendEmote(EMOTES[Number(m[1]) - 1]);
+    };
+    addEventListener('keydown', onEmoteKey);
+    const offEmoteKey = () => removeEventListener('keydown', onEmoteKey);
 
     if (client.round) startRound();
 
@@ -547,6 +561,7 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
       cancelAnimationFrame(raf);
       clearInterval(hudTimer);
       offEvents();
+      offEmoteKey();
       input.detach();
       ro.disconnect();
       canvas.removeEventListener('pointerdown', onDown);
@@ -681,10 +696,41 @@ export default function Play3D({ client, snap, onExit, exitLabel = 'Leave' }: { 
       {!isPlayer && <div className="spectate">👀 Spectating — you’ll join the next round</div>}
       {hud.countdown > 0 && hud.story < 0 && <div className="mode-intro">{mode.blurb}</div>}
       {r.out?.includes(client.pid) && <div className="spectate">💀 You’re out — watching until the round ends</div>}
+      {isPlayer && <EmotePicker client={client} touch={touchUI} />}
       {touchUI && isPlayer && !r.out?.includes(client.pid) && <TouchControls input={inputRef.current} battle={g.mode === 'battle' || !!g.rules?.pvp} />}
       {!touchUI && hud.countdown > 0 && (
-        <div className="keys-hint">WASD / arrows move · Space jump · {g.mode === 'battle' || g.rules?.pvp ? 'F punch · ' : ''}mouse to look · 🎮 controller supported</div>
+        <div className="keys-hint">WASD / arrows move · Space jump · {g.mode === 'battle' || g.rules?.pvp ? 'F punch · ' : ''}mouse to look · 1-8 emotes · 🎮 controller supported</div>
       )}
+    </div>
+  );
+}
+
+function EmotePicker({ client, touch }: { client: RoomClient; touch: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`emote-wrap ${touch ? 'touch' : ''}`} onPointerDown={(e) => e.stopPropagation()}>
+      {open && (
+        <div className="emote-grid" role="menu">
+          {EMOTES.map((e, i) => (
+            <button
+              key={e}
+              role="menuitem"
+              className="emote-opt"
+              title={touch ? undefined : `Key ${i + 1}`}
+              onClick={() => {
+                client.sendEmote(e);
+                setOpen(false);
+              }}
+            >
+              {e}
+              {!touch && <span className="emote-key">{i + 1}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      <button className={`emote-btn ${open ? 'on' : ''}`} aria-label="Emotes" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        😀
+      </button>
     </div>
   );
 }

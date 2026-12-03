@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LocalBackend, MemoryKV } from '../backend/local';
 import { DEFAULT_AVATAR } from '../game/avatar';
 import { BUILTIN_GAMES } from '../game/builtins';
-import { computeResults, RoomClient, type Round } from './room';
+import { computeResults, EMOTES, RoomClient, type Round } from './room';
 
 const coinGame = BUILTIN_GAMES.find((g) => g.mode === 'coins')!;
 
@@ -153,5 +153,29 @@ describe('RoomClient with computer players', () => {
     solo.setBots(0);
     solo.startRound();
     expect(solo.getSnapshot().round!.participants).toHaveLength(1);
+  });
+});
+
+describe('emotes', () => {
+  it('shows a reaction on both devices, ignores spam and unknown emotes', async () => {
+    const hub = `test-${Math.random()}`;
+    const a = await device('Ava', hub);
+    const b = await device('Ben', hub);
+    const host = new RoomClient({ code: 'EMO1', me: a.me, channel: a.be.channel('room:EMO1'), game: coinGame, countdownMs: 50, bots: 0 });
+    rooms.push(host);
+    await host.start();
+    const guest = new RoomClient({ code: 'EMO1', me: b.me, channel: b.be.channel('room:EMO1'), countdownMs: 50, bots: 0 });
+    rooms.push(guest);
+    await guest.start();
+    await until(() => guest.getSnapshot().hasState && guest.getSnapshot().players.length === 2);
+    host.startRound();
+    await until(() => guest.getSnapshot().status === 'playing');
+    const seen: string[] = [];
+    host.onGameEvent((e) => e.type === 'emote' && seen.push(`${e.pid === guest.pid ? 'guest' : 'host'}:${e.emote}`));
+    expect(guest.sendEmote(EMOTES[0])).toBe(true);
+    expect(guest.sendEmote(EMOTES[1])).toBe(false); // too soon
+    expect(guest.sendEmote('💩')).toBe(false);
+    await until(() => seen.length === 1);
+    expect(seen).toEqual([`guest:${EMOTES[0]}`]);
   });
 });

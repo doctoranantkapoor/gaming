@@ -219,6 +219,8 @@ export class CharacterView {
   private cape: THREE.Mesh | null = null;
   private flames: THREE.Mesh[] = [];
   private aura: THREE.Group | null = null;
+  private emoteSprite: THREE.Sprite | null = null;
+  private emoteT = 0;
 
   constructor(
     private avatar: Avatar,
@@ -557,6 +559,40 @@ export class CharacterView {
     this.hurtFlash = 0.25;
   }
 
+  /** Pop a reaction bubble over the head for a couple of seconds. */
+  emote(text: string) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d')!;
+    g.fillStyle = 'rgba(255,255,255,0.95)';
+    g.beginPath();
+    g.arc(64, 58, 52, 0, Math.PI * 2);
+    g.moveTo(52, 104);
+    g.lineTo(64, 126);
+    g.lineTo(76, 104);
+    g.fill();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    if (text.length <= 2 && /[A-Za-z]/.test(text)) {
+      g.fillStyle = '#5c3cdc';
+      g.font = '900 54px system-ui, sans-serif';
+    } else g.font = '64px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", system-ui, sans-serif';
+    g.fillText(text, 64, 62);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    if (!this.emoteSprite) {
+      this.emoteSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, toneMapped: false, transparent: true }));
+      this.emoteSprite.renderOrder = 11;
+      this.group.add(this.emoteSprite);
+    } else {
+      const m = this.emoteSprite.material;
+      m.map?.dispose();
+      m.map = tex;
+      m.needsUpdate = true;
+    }
+    this.emoteT = 2.6;
+  }
+
   update(p: CharacterPose, dt: number, time: number) {
     this.group.position.set(p.x, p.y, p.z);
     this.root.rotation.y = p.yaw + (p.stunned ? time * 20 : 0);
@@ -596,6 +632,18 @@ export class CharacterView {
       setTimeout(() => this.drawFaceTex(false), 120);
     }
 
+    if (this.emoteSprite) {
+      this.emoteT -= dt;
+      const on = this.emoteT > 0;
+      this.emoteSprite.visible = on;
+      if (on) {
+        const age = 2.6 - this.emoteT;
+        const pop = age < 0.18 ? age / 0.18 : 1 + Math.sin(Math.min(1, (age - 0.18) / 0.25) * Math.PI) * 0.12;
+        const fade = this.emoteT < 0.3 ? this.emoteT / 0.3 : 1;
+        this.emoteSprite.scale.setScalar(1.05 * pop * fade);
+        this.emoteSprite.position.y = 2.85 + Math.min(age, 0.5) * 0.3 + (p.isIt ? 0.35 : 0);
+      }
+    }
     this.itMarker.visible = !!p.isIt;
     this.itMarker.position.y = 2.65 + Math.sin(time * 5) * 0.08;
     this.itMarker.rotation.y = time * 3;
