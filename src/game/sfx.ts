@@ -80,6 +80,12 @@ export const sfx = {
     tone(80, 0.6, 'square', 0.06, -30, 0.05);
   },
   countdown: () => tone(440, 0.15, 'square', 0.05),
+  dice: () => [0, 0.05, 0.1, 0.16, 0.23].forEach((d, i) => tone(180 + i * 40, 0.04, 'triangle', 0.07, -60, d)),
+  step: () => tone(520, 0.04, 'sine', 0.04, 120),
+  capture: () => {
+    tone(700, 0.12, 'square', 0.06, -400);
+    tone(160, 0.3, 'sawtooth', 0.05, -80, 0.1);
+  },
   levelUp: () => [392, 523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.14, 'triangle', 0.06, 0, i * 0.07)),
 };
 

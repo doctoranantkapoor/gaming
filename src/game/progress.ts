@@ -36,9 +36,12 @@ export interface Progress {
 }
 
 /** What one player did in one round (sent to the server when the round ends). */
+/** Every kind of game that gives XP: the 3D modes plus the board and puzzle games. */
+export type PlayMode = GameMode | 'ludo' | 'puzzle';
+
 export interface RoundReport {
   gameId: string;
-  mode: GameMode;
+  mode: PlayMode;
   rank: number;
   players: number;
   humans: number;

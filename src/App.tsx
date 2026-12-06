@@ -13,6 +13,7 @@ const Room = lazy(() => import('./screens/Room'));
 const Shop = lazy(() => import('./screens/Shop'));
 const Plus = lazy(() => import('./screens/Plus'));
 const Pass = lazy(() => import('./screens/Pass'));
+const Ludo = lazy(() => import('./screens/Ludo'));
 import { Gem } from './ui/Gem';
 const Studio = lazy(() => import('./screens/Studio'));
 import { AvatarIcon } from './ui/common';
@@ -33,9 +34,10 @@ export default function App() {
     if (!me) return;
     void online.start(me);
     const inbox = backend.channel(`user:${me.id}`);
-    inbox.on('invite', (p: { code: string; from: string; gameTitle: string }) => {
+    inbox.on('invite', (p: { code: string; from: string; gameTitle: string; path?: string }) => {
       sfx.pop();
-      toast(`${p.from} invited you to play ${p.gameTitle || 'a game'}`, { label: 'Join', run: () => nav(`/room/${p.code}`) });
+      const to = typeof p.path === 'string' && /^\/(ludo|room)\/[A-Za-z0-9-]{2,12}$/.test(p.path) ? p.path : `/room/${p.code}`;
+      toast(`${p.from} invited you to play ${p.gameTitle || 'a game'}`, { label: 'Join', run: () => nav(to) });
     });
     inbox.on('friend', (p: { kind: string; name: string }) => {
       sfx.pop();
@@ -67,7 +69,7 @@ export default function App() {
     );
 
   const [page, arg] = route;
-  const fullscreen = page === 'room' || page === 'practice' || page === 'studio';
+  const fullscreen = page === 'room' || page === 'practice' || page === 'studio' || (page === 'ludo' && !!arg);
   return (
     <div className={`app ${fullscreen ? 'fullscreen' : ''}`}>
       {!fullscreen && <TopBar me={me} page={page ?? ''} />}
@@ -122,6 +124,8 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
       return <Plus me={me} />;
     case 'pass':
       return <Pass me={me} />;
+    case 'ludo':
+      return <Ludo key={arg ?? 'home'} code={arg} me={me} />;
     default:
       return <Home me={me} />;
   }

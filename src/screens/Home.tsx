@@ -7,6 +7,7 @@ import { publicRooms } from '../net/online';
 import { AvatarIcon, GameCard, Row } from '../ui/common';
 import { DailyPanel, TopPlayers } from '../ui/Progress';
 import { PassStrip } from './Pass';
+import { MiniBoard } from './LudoMini';
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
 const catInfo = (id: CategoryId) => ALL_CATS.find((c) => c.id === id)!;
@@ -71,6 +72,17 @@ export default function Home({ me }: { me: Profile }) {
           <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Server code" maxLength={6} aria-label="Server code" />
           <button className="btn primary">Join</button>
         </form>
+      </section>
+
+      <section className="quick-games" aria-label="Quick games">
+        <button className="quick-tile ludo" onClick={() => nav('/ludo')}>
+          <MiniBoard size={74} />
+          <span>
+            <b>Ludo</b>
+            <span className="small">Family & friends · vs computer</span>
+          </span>
+          <span className="pill">NEW</span>
+        </button>
       </section>
 
       <DailyPanel />

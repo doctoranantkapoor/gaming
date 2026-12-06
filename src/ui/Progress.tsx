@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { backend, nav, toast } from '../app';
-import { BADGES, QUEST_TEXT, hasBoard, levelProgress, type BoardRow, type Progress, type Quest, type RoundReward } from '../game/progress';
+import { BADGES, QUEST_TEXT, hasBoard, levelProgress, type BoardRow, type Progress, type Quest, type RoundReport, type RoundReward } from '../game/progress';
 import type { GameMode } from '../game/types';
 import { sfx } from '../game/sfx';
 import type { Round, ResultRow } from '../net/room';
@@ -140,15 +140,22 @@ const rewarded = new Set<string>();
 
 /** Shown on the results screen: XP gained, level bar, new badges and quest ticks. */
 export function RoundRewards({ round, results, pid }: { round: Round | null; results: ResultRow[]; pid: string }) {
+  const report = round ? roundReport(round, results, pid) : null;
+  return <ReportRewards id={round?.id ?? null} report={report} />;
+}
+
+/** XP, level-ups, badges, quests and pass progress for one finished game (shown once per game id). */
+export function ReportRewards({ id, report }: { id: string | null; report: RoundReport | null }) {
   const [res, setRes] = useState<{ reward: RoundReward; fromXp: number; roundGems: number } | null>(null);
   const [prog, setProg] = useState<Progress | null>(null);
   const [passUp, setPassUp] = useState(0);
-  const roundId = round?.id;
+  const repRef = useRef(report);
+  repRef.current = report;
+  const ready = !!report;
   useEffect(() => {
-    if (!round || !roundId || rewarded.has(roundId)) return;
-    const rep = roundReport(round, results, pid);
-    if (!rep) return;
-    rewarded.add(roundId);
+    const rep = repRef.current;
+    if (!id || !rep || rewarded.has(id)) return;
+    rewarded.add(id);
     void (async () => {
       const w0 = await backend.wallet().catch(() => null);
       const before = await backend.myProgress().catch(() => null);
@@ -166,7 +173,7 @@ export function RoundRewards({ round, results, pid }: { round: Round | null; res
       setProg(reward.progress);
       if (reward.levelUps > 0) setTimeout(() => sfx.levelUp(), 700);
     })();
-  }, [round, roundId, results, pid]);
+  }, [id, ready]);
   if (!res) return <div className="round-rewards pending" aria-hidden="true" />;
   const { reward, fromXp, roundGems } = res;
   const p = prog ?? reward.progress;

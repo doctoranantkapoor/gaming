@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { backend, consumePendingHost, inviteLink, nav, online, toast, useAllGames, useOnline } from '../app';
+import { backend, consumePendingHost, inviteLink, nav, online, toast, useAllGames } from '../app';
 import type { Profile } from '../backend/types';
 import { MODE_INFO, MOOD_INFO } from '../game/types';
 import { sfx } from '../game/sfx';
@@ -7,6 +7,7 @@ import { RoomClient } from '../net/room';
 import { AvatarIcon, Modal, Thumb } from '../ui/common';
 import Play3D from './Play3D';
 import { RoundRewards } from '../ui/Progress';
+import { InviteModal } from '../ui/Invite';
 
 export default function Room({ code, me }: { code: string; me: Profile }) {
   const client = useMemo(() => {
@@ -256,7 +257,7 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
           onClose={() => setPicker(false)}
         />
       )}
-      {inviting && <InviteModal code={snap.code} gameTitle={game?.title ?? ''} me={me} onClose={() => setInviting(false)} />}
+      {inviting && <InviteModal code={snap.code} gameTitle={game?.title ?? ''} me={me} link={inviteLink(snap.code)} onClose={() => setInviting(false)} />}
     </div>
   );
 }
@@ -280,44 +281,6 @@ function GamePicker({ onPick, onClose }: { onPick: (g: import('../game/types').G
           </button>
         ))}
       </div>
-    </Modal>
-  );
-}
-
-function InviteModal({ code, gameTitle, me, onClose }: { code: string; gameTitle: string; me: Profile; onClose: () => void }) {
-  const [friends, setFriends] = useState<Profile[]>([]);
-  const onlineList = useOnline();
-  const [sent, setSent] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    void backend.listFriends().then(setFriends);
-  }, []);
-  const isOn = (id: string) => onlineList.some((o) => o.userId === id);
-  return (
-    <Modal title="Invite friends" onClose={onClose}>
-      {friends.length === 0 && <p className="muted">No friends yet. Add people you play with using the “+ Friend” button, or share your friend code.</p>}
-      <ul className="player-list">
-        {friends.map((f) => (
-          <li key={f.id}>
-            <AvatarIcon avatar={f.avatar} size={34} />
-            <span className="name">
-              {f.name} <span className={`dot ${isOn(f.id) ? 'on' : ''}`} />
-            </span>
-            <button
-              className="btn small primary"
-              disabled={sent.has(f.id)}
-              onClick={() => {
-                backend.notify(f.id, 'invite', { code, from: me.name, gameTitle });
-                setSent(new Set([...sent, f.id]));
-              }}
-            >
-              {sent.has(f.id) ? 'Sent ✓' : 'Invite'}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <p className="muted small">
-        Or share this link: <code>{inviteLink(code)}</code>
-      </p>
     </Modal>
   );
 }
