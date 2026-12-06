@@ -50,6 +50,8 @@ export default function Home({ me }: { me: Profile }) {
   // Once Ludo or the puzzle is in "Continue playing", don't show it again as a "NEW" tile.
   const playedLudo = recent.some((r) => r.id === "ludo");
   const playedPuzzle = recent.some((r) => r.id === "puzzle");
+  const playedCricket = recent.some((r) => r.id === "cricket");
+  const newTiles = [!playedCricket, !playedLudo, !playedPuzzle].filter(Boolean).length;
 
   useEffect(() => {
     let live = true;
@@ -250,14 +252,25 @@ export default function Home({ me }: { me: Profile }) {
           {recent.map((r) => {
             if (r.id === "ludo") return <LudoCard key="ludo" />;
             if (r.id === "puzzle") return <PuzzleCard key="puzzle" />;
+            if (r.id === "cricket") return <CricketCard key="cricket" />;
             const g = everything.find((x) => x.id === r.id);
             return g ? card(g) : null;
           })}
         </Row>
       )}
 
-      {(!playedLudo || !playedPuzzle) && (
-        <section className="quick-games" aria-label="Quick games">
+      {newTiles > 0 && (
+        <section className={`quick-games n${newTiles}`} aria-label="Quick games">
+          {!playedCricket && (
+            <button className="quick-tile cricket" onClick={() => nav("/cricket")}>
+              <CricketIcon />
+              <span>
+                <b>Cricket</b>
+                <span className="small">Super Over · daily challenge</span>
+              </span>
+              <span className="pill">NEW</span>
+            </button>
+          )}
           {!playedLudo && (
             <button className="quick-tile ludo" onClick={() => nav("/ludo")}>
               <MiniBoard size={74} />
@@ -429,6 +442,34 @@ function PuzzleIcon() {
         <i key={i} style={c ? { background: c } : undefined} />
       ))}
     </span>
+  );
+}
+
+function CricketIcon() {
+  return (
+    <span className="ck-mini" aria-hidden="true">
+      🏏
+    </span>
+  );
+}
+
+function CricketCard() {
+  return (
+    <button
+      className="game-card special-card cricket"
+      onClick={() => nav("/cricket")}
+    >
+      <div className="thumb-wrap special-thumb">
+        <CricketIcon />
+        <span className="mode-chip">🏏 Sports</span>
+      </div>
+      <div className="game-card-body">
+        <div className="game-title">Cricket</div>
+        <div className="game-meta">
+          <span>Super Over</span>
+        </div>
+      </div>
+    </button>
   );
 }
 

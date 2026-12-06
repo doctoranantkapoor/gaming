@@ -37,7 +37,7 @@ export interface Progress {
 
 /** What one player did in one round (sent to the server when the round ends). */
 /** Every kind of game that gives XP: the 3D modes plus the board and puzzle games. */
-export type PlayMode = GameMode | 'ludo' | 'puzzle';
+export type PlayMode = GameMode | 'ludo' | 'puzzle' | 'cricket';
 
 export interface RoundReport {
   gameId: string;
@@ -223,7 +223,7 @@ export function boardScore(mode: GameMode, s: { coins: number; kos: number; quiz
 
 /** Does this game mode keep a leaderboard? */
 export function hasBoard(mode: PlayMode): boolean {
-  return mode === 'race' || mode === 'coins' || mode === 'battle' || mode === 'quiz' || mode === 'hill' || mode === 'puzzle';
+  return mode === 'race' || mode === 'coins' || mode === 'battle' || mode === 'quiz' || mode === 'hill' || mode === 'puzzle' || mode === 'cricket';
 }
 
 /* ---------- offline (this device) progress, same rules as the server ---------- */

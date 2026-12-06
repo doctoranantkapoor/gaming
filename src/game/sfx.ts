@@ -49,7 +49,48 @@ function tone(freq: number, dur: number, type: OscillatorType = 'square', vol = 
   o.stop(t0 + dur + 0.02);
 }
 
+/** A short burst of filtered noise (crowd, stumps, bat on ball). */
+function burst(dur: number, vol = 0.08, freq = 1200, q = 0.7, delay = 0, attack = 0.01) {
+  const a = audio();
+  if (!a) return;
+  const t0 = a.currentTime + delay;
+  const len = Math.max(1, Math.floor(a.sampleRate * dur));
+  const buf = a.createBuffer(1, len, a.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const src = a.createBufferSource();
+  src.buffer = buf;
+  const f = a.createBiquadFilter();
+  f.type = 'bandpass';
+  f.frequency.value = freq;
+  f.Q.value = q;
+  const g = a.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f).connect(g).connect(a.destination);
+  src.start(t0);
+  src.stop(t0 + dur + 0.02);
+}
+
 export const sfx = {
+  /** Bat meets ball. */
+  bat: () => {
+    burst(0.08, 0.25, 2500, 1.5);
+    tone(520, 0.07, 'triangle', 0.08, -200);
+  },
+  /** The crowd goes wild (bigger for a six). */
+  cheer: (big = false) => {
+    burst(big ? 2.2 : 1.4, big ? 0.16 : 0.1, 1100, 0.5, 0.05, 0.25);
+    burst(big ? 2 : 1.2, big ? 0.07 : 0.05, 2600, 0.8, 0.1, 0.3);
+  },
+  /** Stumps knocked over. */
+  wicket: () => {
+    burst(0.15, 0.2, 1800, 2);
+    tone(300, 0.5, 'sawtooth', 0.05, -200, 0.12);
+  },
+  /** Ball whooshing past. */
+  whoosh: () => burst(0.25, 0.05, 700, 0.6, 0, 0.08),
   coin: () => {
     tone(988, 0.07, 'square', 0.05);
     tone(1319, 0.12, 'square', 0.05, 0, 0.07);
