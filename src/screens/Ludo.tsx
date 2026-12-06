@@ -30,6 +30,7 @@ import { InviteModal, whatsappLink } from '../ui/Invite';
 import { ReportRewards } from '../ui/Progress';
 import { MiniBoard } from './LudoMini';
 import { PlayerMore } from '../ui/Safety';
+import { t } from '../i18n';
 import { markPlayed } from '../game/recent';
 import { randomAvatar } from '../game/avatar';
 
@@ -429,7 +430,7 @@ function LudoPlay({ table, snap, game, solo }: { table: LudoTable; snap: TableSn
   return (
     <div className="ludo-play">
       <div className="ludo-top">
-        <button className="btn ghost small" onClick={() => (game.phase === 'over' || confirm('Leave this game?') ? nav('/ludo') : undefined)}>
+        <button className="btn ghost small" onClick={() => (game.phase === 'over' || confirm(t('Leave this game?')) ? nav('/ludo') : undefined)}>
           ← Leave
         </button>
         <b>

@@ -174,6 +174,10 @@ export default function Cricket({ me }: { me: Profile }) {
     const size = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       W = wrap.clientWidth;
+      if (!W) {
+        bg = null; // hidden or leaving the page: nothing to draw
+        return;
+      }
       H = Math.round(Math.min(W * 1.05, Math.max(320, window.innerHeight - 390)));
       canvas.width = W * dpr;
       canvas.height = H * dpr;

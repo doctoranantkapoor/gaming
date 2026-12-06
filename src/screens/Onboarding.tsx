@@ -12,6 +12,8 @@ import { CATEGORIES, STORY_CATEGORY, inCategory, type CategoryId } from '../game
 import { AvatarIcon } from '../ui/common';
 import { Logo } from '../ui/Logo';
 import { SiteLinks } from '../ui/SiteLinks';
+import { LangSwitch } from '../ui/LangSwitch';
+import { t } from '../i18n';
 
 const AvatarPreview3D = lazy(() => import('../ui/AvatarPreview3D'));
 
@@ -165,7 +167,7 @@ export function AvatarBuilder({ value, onChange, name = '', gender }: { value: A
           })}
         </div>
         <Swatches colors={HAT_COLORS} value={value.hatColor} onPick={(c) => set({ hatColor: c })} label="Hat colour" />
-        <div className="opt-label">Back</div>
+        <div className="opt-label">Wings &amp; capes</div>
         <div className="opt-row">
           {BACKS.map((x) => {
             const isLocked = locked(`back:${x.id}`);
@@ -431,10 +433,11 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
         <div className="ob-card welcome">
           <div className="welcome-art">
             <Suspense fallback={<AvatarIcon avatar={showcase} size={190} />}>
-              <AvatarPreview3D avatar={showcase} name="You?" size={200} />
+              <AvatarPreview3D avatar={showcase} name={t('You?')} size={200} />
             </Suspense>
           </div>
           <div className="welcome-copy">
+            <LangSwitch />
             {pendingReferral() && <div className="ref-banner">🎁 A friend invited you — sign up to get 50 free Gems!</div>}
             <h1>Play, build and hang out in 3D worlds</h1>
             <p className="muted">Jump into games made by players, team up with friends, or build your own — fighting, racing, quizzes, stories and more.</p>

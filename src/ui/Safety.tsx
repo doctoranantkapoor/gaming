@@ -79,15 +79,15 @@ export function PlayerMenu({ userId, name, context, actions = [], onClose }: { u
         ))}
         {isBlocked ? (
           <button className="btn" disabled={busy} onClick={() => void unblock()}>
-            ✅ Unblock {name}
+            {`✅ Unblock ${name}`}
           </button>
         ) : (
           <button className="btn danger" disabled={busy} onClick={() => void block()}>
-            🚫 Block {name}
+            {`🚫 Block ${name}`}
           </button>
         )}
         <button className="btn danger" disabled={busy} onClick={() => setView('report')}>
-          🚩 Report {name}
+          {`🚩 Report ${name}`}
         </button>
         <p className="muted small">Blocking hides their chat and emotes, ends your friendship and stops their friend requests. They are not told.</p>
         <SafetyTip />
@@ -133,7 +133,7 @@ function ReportForm({ userId, name, context, onBack, onClose }: { userId: string
           ))}
         </div>
         <textarea value={details} onChange={(e) => setDetails(e.target.value)} maxLength={500} rows={3} placeholder="Tell us more (optional)" aria-label="More details" />
-        <p className="muted small">The PlayForge team checks every report. We’ll also block {name} for you.</p>
+        <p className="muted small">{`The PlayForge team checks every report. We’ll also block ${name} for you.`}</p>
         <div className="btn-row">
           <button className="btn" onClick={onBack} disabled={busy}>
             ← Back

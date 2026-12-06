@@ -253,7 +253,7 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
                   {m.text}
                 </div>
               ) : (
-                <div key={m.id} className={`chat-msg ${m.pid === client.pid ? 'mine' : ''}`}>
+                <div key={m.id} className={`chat-msg ${m.pid === client.pid ? 'mine' : ''}`} translate="no">
                   {(() => {
                     const uid = userOf(m.pid, m.uid);
                     return uid && uid !== me.id && !isBot(m.pid) ? (

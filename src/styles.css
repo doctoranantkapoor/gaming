@@ -4843,3 +4843,34 @@ select {
   text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent);
   text-underline-offset: 3px;
 }
+
+/* ---------- language switch ---------- */
+.lang-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  justify-self: start;
+  align-self: flex-start;
+  width: max-content;
+}
+.lang-switch button {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 16px;
+  font: inherit;
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+.lang-switch button.on {
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--hot));
+}
+.welcome-copy .lang-switch {
+  margin-bottom: 10px;
+}

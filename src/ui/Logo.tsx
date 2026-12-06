@@ -24,7 +24,7 @@ export function LogoMark({ size = 32 }: { size?: number }) {
 
 export function Logo({ size = 30, className }: { size?: number; className?: string }) {
   return (
-    <span className={`logo ${className ?? ''}`}>
+    <span className={`logo ${className ?? ''}`} translate="no">
       <LogoMark size={size} />
       <span className="wordmark">
         Play<b>Forge</b>

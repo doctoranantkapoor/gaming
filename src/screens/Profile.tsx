@@ -10,6 +10,7 @@ import { BadgeGrid, LevelChip, XpBar, useProgress } from '../ui/Progress';
 import { BADGES } from '../game/progress';
 import { AvatarIcon } from '../ui/common';
 import { SafetyTip } from '../ui/Safety';
+import { LangSwitch } from '../ui/LangSwitch';
 
 export default function Profile({ me }: { me: P }) {
   const [avatar, setAvatar] = useState(me.avatar);
@@ -179,6 +180,12 @@ export default function Profile({ me }: { me: P }) {
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="panel">
+        <h2>🌐 Language</h2>
+        <p className="muted small">Pick the language for menus and buttons.</p>
+        <LangSwitch />
       </div>
 
       <BlockedPanel />
