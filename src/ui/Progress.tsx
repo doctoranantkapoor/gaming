@@ -100,12 +100,66 @@ export function useProgress(): [Progress | null, (p: Progress) => void] {
 }
 
 /** Home: level, streak and today's three quests. */
-export function DailyPanel() {
+export function DailyPanel({ compact = false }: { compact?: boolean }) {
   const [p, setP] = useProgress();
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem('pf:questsOpen') === '1';
+    } catch {
+      return false;
+    }
+  });
   if (!p) return null;
   const ready = p.quests.filter((q) => !q.claimed && q.have >= q.goal).length;
+  const done = p.quests.filter((q) => q.claimed || q.have >= q.goal).length;
+  if (compact && !open && ready === 0) {
+    const toggle = () => {
+      setOpen(true);
+      try {
+        localStorage.setItem('pf:questsOpen', '1');
+      } catch {
+        /* private mode */
+      }
+    };
+    return (
+      <section className="panel daily-panel compact">
+        <button className="daily-compact" onClick={toggle} aria-expanded="false">
+          <LevelChip level={p.level} className="big" />
+          <span className="daily-compact-body">
+            <XpBar xp={p.xp} />
+            <span className="muted small">
+              🎯 Daily quests {done}/{p.quests.length}
+              {p.quests.map((q) => (
+                <span key={q.id} className={`qdot ${q.claimed || q.have >= q.goal ? 'on' : ''}`} />
+              ))}
+            </span>
+          </span>
+          <span className={`streak mini ${p.streak > 0 ? 'on' : ''}`} title="Days in a row you’ve played">
+            🔥 <b>{p.streak}</b>
+          </span>
+          <span className="daily-more">▾</span>
+        </button>
+      </section>
+    );
+  }
   return (
-    <section className="panel daily-panel">
+    <section className={`panel daily-panel ${compact ? 'compact open' : ''}`}>
+      {compact && (
+        <button
+          className="icon-btn daily-close"
+          aria-label="Hide quests"
+          onClick={() => {
+            setOpen(false);
+            try {
+              localStorage.setItem('pf:questsOpen', '0');
+            } catch {
+              /* private mode */
+            }
+          }}
+        >
+          ▴
+        </button>
+      )}
       <div className="daily-top">
         <div className="daily-level">
           <LevelChip level={p.level} className="big" />

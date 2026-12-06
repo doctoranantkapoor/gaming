@@ -10,6 +10,7 @@ import { RoomClient } from '../net/room';
 import { AvatarIcon, Thumb } from '../ui/common';
 import Play3D from './Play3D';
 import { GameBoard, RoundRewards } from '../ui/Progress';
+import { markPlayed } from '../game/recent';
 
 export default function GamePage({ id, me }: { id: string; me: Profile }) {
   const [game, setGame] = useState<GameDef | null | undefined>(undefined);
@@ -147,6 +148,9 @@ export function Practice({ id, me }: { id: string; me: Profile }) {
   useEffect(() => {
     void loadGame(id).then(setGame);
   }, [id]);
+  useEffect(() => {
+    if (game) markPlayed(me.id, game.id);
+  }, [game, me.id]);
   if (game === undefined) return <div className="page center"><div className="spinner" /></div>;
   if (!game) return <div className="page center"><p>Game not found.</p></div>;
   return <SoloRun game={game} me={me} onExit={() => nav(`/game/${id}`)} />;

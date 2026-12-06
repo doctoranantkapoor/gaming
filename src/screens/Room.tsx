@@ -8,6 +8,7 @@ import { AvatarIcon, Modal, Thumb } from '../ui/common';
 import Play3D from './Play3D';
 import { RoundRewards } from '../ui/Progress';
 import { InviteModal } from '../ui/Invite';
+import { markPlayed } from '../game/recent';
 
 export default function Room({ code, me }: { code: string; me: Profile }) {
   const client = useMemo(() => {
@@ -30,6 +31,10 @@ export default function Room({ code, me }: { code: string; me: Profile }) {
   }, [client]);
   const snap = useSyncExternalStore(client.subscribe, client.getSnapshot);
   const leave = () => nav('/');
+  const gameId = snap.game?.id;
+  useEffect(() => {
+    if (gameId && snap.status === 'playing') markPlayed(me.id, gameId);
+  }, [gameId, snap.status, me.id]);
 
   if (snap.status === 'playing' && snap.round) return <Play3D client={client} snap={snap} onExit={leave} />;
   if (snap.status === 'results' && snap.results) return <Results client={client} />;

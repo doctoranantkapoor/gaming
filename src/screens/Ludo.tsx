@@ -28,6 +28,7 @@ import { AvatarIcon } from '../ui/common';
 import { InviteModal, whatsappLink } from '../ui/Invite';
 import { ReportRewards } from '../ui/Progress';
 import { MiniBoard } from './LudoMini';
+import { markPlayed } from '../game/recent';
 
 /** Set by the Ludo menu right before opening a table. */
 let pending: { code: string; host: boolean; seats: number; mode: LudoMode } | null = null;
@@ -74,13 +75,13 @@ function LudoHome() {
     nav(`/ludo/${code}`);
   };
   const createTable = () => {
-    const code = shortCode(4);
+    const code = shortCode(5);
     pending = { code, host: true, seats: 4, mode: s.mode };
     nav(`/ludo/${code}`);
   };
   const joinTable = () => {
     const c = join.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (c.length < 4) return toast('Type the 4-letter table code your friend gave you');
+    if (c.length < 4) return toast('Type the 5-letter table code your friend gave you');
     nav(`/ludo/${c}`);
   };
   return (
@@ -188,6 +189,10 @@ function LudoTableScreen({ code, me }: { code: string; me: Profile }) {
   }, [table, code]);
   const snap = useSyncExternalStore(table.subscribe, table.getSnapshot);
   const [lost, setLost] = useState(false);
+  const playing = !!snap.game;
+  useEffect(() => {
+    if (playing) markPlayed(me.id, 'ludo');
+  }, [playing, me.id]);
   useEffect(() => {
     if (snap.ready) return setLost(false);
     const t = setTimeout(() => setLost(true), 6000);

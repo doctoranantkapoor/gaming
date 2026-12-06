@@ -20,6 +20,7 @@ import {
 import type { RoundReport } from '../game/progress';
 import { sfx } from '../game/sfx';
 import { GameBoard, ReportRewards } from '../ui/Progress';
+import { markPlayed } from '../game/recent';
 
 type Mode = 'daily' | 'endless';
 
@@ -73,6 +74,9 @@ export default function Puzzle({ me }: { me: Profile }) {
   const dragRef = useRef(drag);
   dragRef.current = drag;
   const flashId = useRef(0);
+  useEffect(() => {
+    if (game.moves > 0) markPlayed(me.id, 'puzzle');
+  }, [game.moves > 0, me.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const switchMode = (m: Mode) => {
     if (m === mode) return;
