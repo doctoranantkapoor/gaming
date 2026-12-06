@@ -92,4 +92,44 @@ describe('LudoTable', () => {
     expect(s.game?.seats[0].pid).toBe(t.pid);
     expect(s.game?.tokens[0]).toEqual([0, 0]);
   });
+
+  it('pass & play: two people share one phone, each gets their own turn, and the dice are recorded', async () => {
+    const a = await device('Asha', `ludo-${Math.random()}`);
+    const t = new LudoTable({
+      code: 'CPUPASS',
+      me: a.me,
+      channel: new OfflineChannel(),
+      solo: true,
+      seats: 2,
+      mode: 'quick',
+      local: [{ name: 'Dadi', avatar: DEFAULT_AVATAR }],
+    });
+    tables.push(t);
+    await t.start();
+    const g0 = t.getSnapshot().game!;
+    expect(g0.seats.map((s) => [s.name, s.bot])).toEqual([
+      ['Asha', false],
+      ['Dadi', false],
+    ]);
+    expect(t.controlSeat()).toBe(0);
+    // Play until it's Dadi's turn: this phone now controls her seat.
+    for (let i = 0; i < 40 && t.getSnapshot().game!.turn === 0; i++) {
+      const g = t.getSnapshot().game!;
+      if (g.phase === 'roll') t.roll();
+      else t.move(g.movable[0]);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const g1 = t.getSnapshot().game!;
+    expect(g1.turn).toBe(1);
+    expect(t.controlSeat()).toBe(1);
+    expect(t.mySeat()).toBe(0);
+    const before = g1.rollN;
+    t.roll();
+    await until(() => t.getSnapshot().game!.rollN === before + 1);
+    // Every roll is counted for whoever rolled it.
+    const g2 = t.getSnapshot().game!;
+    const total = g2.rolled!.flat().reduce((x, y) => x + y, 0);
+    expect(total).toBe(g2.rollN);
+    expect(g2.rolled![1].reduce((x, y) => x + y, 0)).toBeGreaterThan(0);
+  });
 });

@@ -13,6 +13,7 @@ import {
   YARD_ORIGIN,
   cellCenter,
   colorsFor,
+  diceStats,
   stackKey,
   standings,
   yardSpot,
@@ -29,9 +30,21 @@ import { InviteModal, whatsappLink } from '../ui/Invite';
 import { ReportRewards } from '../ui/Progress';
 import { MiniBoard } from './LudoMini';
 import { markPlayed } from '../game/recent';
+import { randomAvatar } from '../game/avatar';
 
 /** Set by the Ludo menu right before opening a table. */
-let pending: { code: string; host: boolean; seats: number; mode: LudoMode } | null = null;
+let pending: { code: string; host: boolean; seats: number; mode: LudoMode; local?: string[] } | null = null;
+
+const NAMES_KEY = 'pf:ludo:names';
+function savedNames(): string[] {
+  try {
+    const n = JSON.parse(localStorage.getItem(NAMES_KEY) ?? '[]');
+    if (Array.isArray(n)) return [0, 1, 2].map((i) => (typeof n[i] === 'string' && n[i].trim() ? String(n[i]).slice(0, 14) : `Player ${i + 2}`));
+  } catch {
+    /* ignore */
+  }
+  return ['Player 2', 'Player 3', 'Player 4'];
+}
 
 const SETTINGS_KEY = 'pf:ludo';
 function savedSettings(): { seats: number; mode: LudoMode } {
@@ -64,6 +77,8 @@ export default function Ludo({ code, me }: { code?: string; me: Profile }) {
 function LudoHome() {
   const [s, setS] = useState(savedSettings);
   const [join, setJoin] = useState('');
+  const [pp, setPp] = useState(2);
+  const [names, setNames] = useState(savedNames);
   const set = (patch: Partial<typeof s>) => {
     const next = { ...s, ...patch };
     setS(next);
@@ -72,6 +87,17 @@ function LudoHome() {
   const vsComputer = () => {
     const code = `CPU${shortCode(4)}`;
     pending = { code, host: true, seats: s.seats, mode: s.mode };
+    nav(`/ludo/${code}`);
+  };
+  const passAndPlay = () => {
+    const local = names.slice(0, pp - 1).map((n, i) => n.trim().slice(0, 14) || `Player ${i + 2}`);
+    try {
+      localStorage.setItem(NAMES_KEY, JSON.stringify(names));
+    } catch {
+      /* private mode */
+    }
+    const code = `CPU${shortCode(4)}`;
+    pending = { code, host: true, seats: pp, mode: s.mode, local };
     nav(`/ludo/${code}`);
   };
   const createTable = () => {
@@ -119,6 +145,42 @@ function LudoHome() {
         </section>
 
         <section className="panel ludo-card">
+          <h2>📱 Pass &amp; Play</h2>
+          <p className="muted small">Family on one phone — take turns and pass it round.</p>
+          <div className="ludo-opt">
+            <span>Players</span>
+            <div className="seg-tabs">
+              {[2, 3, 4].map((n) => (
+                <button key={n} className={pp === n ? 'on' : ''} onClick={() => setPp(n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="pp-names">
+            <span className="pp-name">
+              <i style={{ background: LUDO_COLORS[colorsFor(pp)[0]].hex }} />
+              You
+            </span>
+            {names.slice(0, pp - 1).map((n, i) => (
+              <label key={i} className="pp-name">
+                <i style={{ background: LUDO_COLORS[colorsFor(pp)[i + 1]].hex }} />
+                <input
+                  value={n}
+                  maxLength={14}
+                  aria-label={`Name of player ${i + 2}`}
+                  onChange={(e) => setNames(names.map((x, j) => (j === i ? e.target.value : x)))}
+                />
+              </label>
+            ))}
+          </div>
+          <ModePicker mode={s.mode} onPick={(mode) => set({ mode })} />
+          <button className="btn primary big" onClick={passAndPlay}>
+            ▶ Start
+          </button>
+        </section>
+
+        <section className="panel ludo-card">
           <h2>👨‍👩‍👧 Play with Friends</h2>
           <p className="muted small">Make a table, send the link on WhatsApp, and play together from any phone. Empty seats can be computer players.</p>
           <button className="btn primary big" onClick={createTable}>
@@ -142,6 +204,7 @@ function LudoHome() {
           <li>⭐ Stars and start squares are safe: nobody can capture you there.</li>
           <li>🏠 You need the exact number to get home. First to get all tokens home wins.</li>
           <li>⏱️ Online, each turn has {TURN_MS / 1000} seconds — after that the computer plays for you.</li>
+          <li>🎲 <b>Fair dice:</b> every number has the same 1-in-6 chance for everyone — the computer never gets better rolls. See everyone’s dice at the end of each game.</li>
         </ul>
       </section>
     </div>
@@ -178,6 +241,7 @@ function LudoTableScreen({ code, me }: { code: string; me: Profile }) {
       solo,
       seats: p?.seats ?? def.seats,
       mode: p?.mode ?? def.mode,
+      local: p?.local?.map((name) => ({ name, avatar: randomAvatar('human') })),
     });
   }, [code]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -311,7 +375,10 @@ function TableLobby({ table, snap, me }: { table: LudoTable; snap: TableSnap; me
 /* ================================================================ playing */
 
 function LudoPlay({ table, snap, game, solo }: { table: LudoTable; snap: TableSnap; game: LudoGame; solo: boolean }) {
-  const mySeat = game.seats.findIndex((s) => s.pid === table.pid);
+  const ownSeat = game.seats.findIndex((s) => s.pid === table.pid);
+  // Pass & play: whoever's turn it is on this phone gets the controls.
+  const passPlay = game.seats.some((s) => s.pid !== table.pid && table.isLocal(s.pid));
+  const mySeat = passPlay ? table.controlSeat() : ownSeat;
   const myTurn = mySeat >= 0 && game.turn === mySeat && game.phase !== 'over' && !game.seats[mySeat].bot;
   const shown = useAnimatedTokens(game);
   const rolling = useDiceRoll(game.rollN);
@@ -365,7 +432,7 @@ function LudoPlay({ table, snap, game, solo }: { table: LudoTable; snap: TableSn
         <b>
           {LUDO_MODES[game.mode].icon} Ludo {LUDO_MODES[game.mode].name}
         </b>
-        <span className="muted small">{solo ? 'vs Computer' : `Table ${snap.code}`}</span>
+        <span className="muted small">{passPlay ? 'Pass & play' : solo ? 'vs Computer' : `Table ${snap.code}`}</span>
       </div>
 
       <div className="ludo-players">
@@ -380,10 +447,10 @@ function LudoPlay({ table, snap, game, solo }: { table: LudoTable; snap: TableSn
               <span className="ludo-pl-name">
                 <b>
                   {s.name}
-                  {i === mySeat ? ' (you)' : ''}
+                  {i === ownSeat && !passPlay ? ' (you)' : ''}
                 </b>
                 <span className="muted small">
-                  {s.bot ? (s.userId ? '🤖 auto' : '🤖') : ''} 🏠 {home}/{game.tokens[i].length}
+                  {s.bot && s.userId ? '🤖 auto ' : ''}🏠 {home}/{game.tokens[i].length}
                   {game.captures[i] ? ` · 💥 ${game.captures[i]}` : ''}
                 </span>
               </span>
@@ -407,7 +474,19 @@ function LudoPlay({ table, snap, game, solo }: { table: LudoTable; snap: TableSn
           <Dice value={game.dice} rolling={rolling} />
         </button>
         <div className="ludo-status">
-          <b>{game.phase === 'over' ? game.note : myTurn ? (game.phase === 'roll' ? 'Your turn — tap the dice!' : 'Tap a glowing token to move') : `${turnSeat.name}’s turn`}</b>
+          <b>
+            {game.phase === 'over'
+              ? game.note
+              : myTurn
+                ? passPlay
+                  ? game.phase === 'roll'
+                    ? `${turnSeat.name} — tap the dice!`
+                    : `${turnSeat.name} — tap a glowing token`
+                  : game.phase === 'roll'
+                    ? 'Your turn — tap the dice!'
+                    : 'Tap a glowing token to move'
+                : `${turnSeat.name}’s turn`}
+          </b>
           <span className="muted small">{rolling ? 'Rolling…' : game.note}</span>
         </div>
       </div>
@@ -420,7 +499,7 @@ function LudoPlay({ table, snap, game, solo }: { table: LudoTable; snap: TableSn
         ))}
       </div>
 
-      {game.phase === 'over' && <LudoResults table={table} snap={snap} game={game} mySeat={mySeat} solo={solo} />}
+      {game.phase === 'over' && <LudoResults table={table} snap={snap} game={game} mySeat={ownSeat} solo={solo} passPlay={passPlay} />}
     </div>
   );
 }
@@ -598,7 +677,7 @@ function Board({ game, shown, mySeat, canMove, onMove }: { game: LudoGame; shown
   );
 }
 
-function LudoResults({ table, snap, game, mySeat, solo }: { table: LudoTable; snap: TableSnap; game: LudoGame; mySeat: number; solo: boolean }) {
+function LudoResults({ table, snap, game, mySeat, solo, passPlay }: { table: LudoTable; snap: TableSnap; game: LudoGame; mySeat: number; solo: boolean; passPlay: boolean }) {
   const order = standings(game);
   const myRank = mySeat >= 0 ? order.indexOf(mySeat) + 1 : 0;
   const report: RoundReport | null = useMemo(
@@ -628,7 +707,7 @@ function LudoResults({ table, snap, game, mySeat, solo }: { table: LudoTable; sn
     <div className="results ludo-results">
       <div className="results-card">
         <span className="results-kicker">🎲 Ludo {LUDO_MODES[game.mode].name}</span>
-        <h1>{myRank === 1 ? 'You win! 🏆' : game.winner != null ? `${game.seats[game.winner].name} wins!` : 'Game over'}</h1>
+        <h1>{myRank === 1 && !passPlay ? 'You win! 🏆' : game.winner != null ? `${game.seats[game.winner].name} wins! 🏆` : 'Game over'}</h1>
         <ul className="results-list">
           {order.map((seat, i) => {
             const s = game.seats[seat];
@@ -646,6 +725,7 @@ function LudoResults({ table, snap, game, mySeat, solo }: { table: LudoTable; sn
             );
           })}
         </ul>
+        <FairDice game={game} />
         <ReportRewards id={mySeat >= 0 ? `ludo-${game.id}` : null} report={report} />
         <div className="btn-row center">
           {snap.isHost ? (
@@ -667,6 +747,49 @@ function LudoResults({ table, snap, game, mySeat, solo }: { table: LudoTable; sn
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Everyone's dice, so you can see nobody got special rolls. */
+function FairDice({ game }: { game: LudoGame }) {
+  const [open, setOpen] = useState(false);
+  if (!game.rolled) return null;
+  return (
+    <div className="fair-dice">
+      <button className="link small" onClick={() => setOpen(!open)}>
+        🎲 Fair dice — see everyone’s rolls {open ? '▴' : '▾'}
+      </button>
+      {open && (
+        <table>
+          <thead>
+            <tr>
+              <th />
+              {[1, 2, 3, 4, 5, 6].map((f) => (
+                <th key={f}>{f}</th>
+              ))}
+              <th>avg</th>
+            </tr>
+          </thead>
+          <tbody>
+            {game.seats.map((s, i) => {
+              const st = diceStats(game, i);
+              return (
+                <tr key={i}>
+                  <td>
+                    <span className="ludo-dot" style={{ background: LUDO_COLORS[s.color].hex }} /> {s.name}
+                  </td>
+                  {(game.rolled?.[i] ?? []).map((n, f) => (
+                    <td key={f}>{n}</td>
+                  ))}
+                  <td>{st.rolls ? st.avg.toFixed(1) : '–'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {open && <p className="muted small">Every number has the same 1-in-6 chance for every player, people and computer alike. Over many rolls the average is about 3.5.</p>}
     </div>
   );
 }

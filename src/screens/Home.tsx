@@ -47,6 +47,9 @@ export default function Home({ me }: { me: Profile }) {
   const [made, setMade] = useState<GameDef[]>([]);
   const [friends, setFriends] = useState<Profile[]>([]);
   const recent = useMemo(() => recentGames(me.id), [me.id, v]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Once Ludo or the puzzle is in "Continue playing", don't show it again as a "NEW" tile.
+  const playedLudo = recent.some((r) => r.id === "ludo");
+  const playedPuzzle = recent.some((r) => r.id === "puzzle");
 
   useEffect(() => {
     let live = true;
@@ -253,24 +256,33 @@ export default function Home({ me }: { me: Profile }) {
         </Row>
       )}
 
-      <section className="quick-games" aria-label="Quick games">
-        <button className="quick-tile ludo" onClick={() => nav("/ludo")}>
-          <MiniBoard size={74} />
-          <span>
-            <b>Ludo</b>
-            <span className="small">Family & friends · vs computer</span>
-          </span>
-          <span className="pill">NEW</span>
-        </button>
-        <button className="quick-tile puzzle" onClick={() => nav("/puzzle")}>
-          <PuzzleIcon />
-          <span>
-            <b>Block Puzzle</b>
-            <span className="small">Daily challenge · clear lines</span>
-          </span>
-          <span className="pill">NEW</span>
-        </button>
-      </section>
+      {(!playedLudo || !playedPuzzle) && (
+        <section className="quick-games" aria-label="Quick games">
+          {!playedLudo && (
+            <button className="quick-tile ludo" onClick={() => nav("/ludo")}>
+              <MiniBoard size={74} />
+              <span>
+                <b>Ludo</b>
+                <span className="small">Family & friends · vs computer</span>
+              </span>
+              <span className="pill">NEW</span>
+            </button>
+          )}
+          {!playedPuzzle && (
+            <button
+              className="quick-tile puzzle"
+              onClick={() => nav("/puzzle")}
+            >
+              <PuzzleIcon />
+              <span>
+                <b>Block Puzzle</b>
+                <span className="small">Daily challenge · clear lines</span>
+              </span>
+              <span className="pill">NEW</span>
+            </button>
+          )}
+        </section>
+      )}
 
       <div className="home-today">
         <DailyPanel compact />

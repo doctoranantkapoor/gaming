@@ -17,7 +17,8 @@ export function isBot(pid: string) {
 
 export function makeBotProfiles(n: number): { pid: string; name: string; avatar: Avatar }[] {
   const names = [...NAMES].sort(() => Math.random() - 0.5);
-  return Array.from({ length: n }, (_, i) => ({ pid: `bot-${i + 1}`, name: names[i % names.length], avatar: randomAvatar('human') }));
+  // The 🤖 tells everyone it's a computer player, never a real person.
+  return Array.from({ length: n }, (_, i) => ({ pid: `bot-${i + 1}`, name: `${names[i % names.length]} 🤖`, avatar: randomAvatar('human') }));
 }
 
 export interface Target {

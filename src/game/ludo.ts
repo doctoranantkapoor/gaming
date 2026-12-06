@@ -70,6 +70,8 @@ export interface LudoGame {
   /** Short line describing what just happened. */
   note: string;
   captures: number[];
+  /** Fair-dice record: rolled[seat][face - 1] = how many times that seat rolled that number. */
+  rolled?: number[][];
   winner: number | null;
   /** Counts every change, so stale messages can be ignored. */
   seq: number;
@@ -183,6 +185,7 @@ export function newLudoGame(id: string, mode: LudoMode, seats: LudoSeat[]): Ludo
     last: null,
     note: `${seats[0]?.name ?? 'Red'} goes first`,
     captures: seats.map(() => 0),
+    rolled: seats.map(() => [0, 0, 0, 0, 0, 0]),
     winner: null,
     seq: 0,
   };
@@ -207,6 +210,7 @@ export function rollDice(g0: LudoGame, dice: number): LudoGame {
   g.dice = dice;
   g.rollN++;
   g.last = null;
+  if (g.rolled?.[g.turn]) g.rolled = g.rolled.map((r, i) => (i === g.turn ? r.map((n, f) => (f === dice - 1 ? n + 1 : n)) : r));
   if (dice === 6) g.sixes++;
   if (g.sixes >= 3) {
     g.note = `${who} rolled three 6s — turn over!`;
@@ -222,6 +226,14 @@ export function rollDice(g0: LudoGame, dice: number): LudoGame {
   g.phase = 'move';
   g.note = `${who} rolled ${dice}`;
   return g;
+}
+
+/** Fair-dice summary for one seat: total rolls, how many 6s, and the average number. */
+export function diceStats(g: LudoGame, seat: number): { rolls: number; sixes: number; avg: number } {
+  const r = g.rolled?.[seat] ?? [0, 0, 0, 0, 0, 0];
+  const rolls = r.reduce((a, b) => a + b, 0);
+  const sum = r.reduce((a, n, f) => a + n * (f + 1), 0);
+  return { rolls, sixes: r[5], avg: rolls ? sum / rolls : 0 };
 }
 
 /** Move one of the current player's tokens by the dice. */

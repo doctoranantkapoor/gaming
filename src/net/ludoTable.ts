@@ -64,7 +64,16 @@ export interface TableOptions {
   seats?: number;
   /** Computer-only table: start right away with this many seats. */
   solo?: boolean;
+  /** Pass & play: more people taking turns on this same device (besides you). */
+  local?: { name: string; avatar: Avatar }[];
   rand?: () => number;
+}
+
+/** Dice use the browser's strong random numbers, so every number has the same 1-in-6 chance for everyone. */
+export function fairRandom(): number {
+  const c = globalThis.crypto;
+  if (!c?.getRandomValues) return Math.random();
+  return c.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 }
 
 export class LudoTable {
@@ -99,7 +108,7 @@ export class LudoTable {
     this.claim = this.ready;
     this.mode = opts.mode ?? 'classic';
     this.seats = Math.min(4, Math.max(2, opts.seats ?? 4));
-    this.rand = opts.rand ?? Math.random;
+    this.rand = opts.rand ?? fairRandom;
     this.snap = this.build();
   }
 
@@ -295,13 +304,14 @@ export class LudoTable {
     if (!this.isHost()) return;
     // The host sits first (Red), then everyone else in the order they arrived.
     const all = this.players();
-    const humans = [...all.filter((p) => p.pid === this.pid), ...all.filter((p) => p.pid !== this.pid)].slice(0, 4);
+    const extra = (this.opts.local ?? []).map((p, i) => ({ pid: `${this.pid}~${i + 2}`, userId: null, name: p.name, avatar: p.avatar }));
+    const humans = [...all.filter((p) => p.pid === this.pid), ...extra, ...all.filter((p) => p.pid !== this.pid)].slice(0, 4);
     const n = Math.max(humans.length, this.seats, 2);
     const colors = colorsFor(n);
     const bots = makeBotProfiles(n - humans.length);
     const seats: LudoSeat[] = colors.map((color, i) => {
       const h = humans[i];
-      if (h) return { pid: h.pid, userId: h.userId, name: h.name, avatar: h.avatar, color, bot: false };
+      if (h) return { pid: h.pid, userId: h.userId ?? null, name: h.name, avatar: h.avatar, color, bot: false };
       const b = bots[i - humans.length];
       return { pid: b.pid, userId: null, name: b.name, avatar: b.avatar, color, bot: true };
     });
@@ -323,6 +333,20 @@ export class LudoTable {
     return this.game?.seats.findIndex((s) => s.pid === this.pid && !s.bot) ?? -1;
   }
 
+  /** A player on this device: you, or someone you pass the phone to. */
+  isLocal(pid: string): boolean {
+    return pid === this.pid || pid.startsWith(`${this.pid}~`);
+  }
+
+  /** The seat this device controls right now (in pass & play, whoever's turn it is). */
+  controlSeat(): number {
+    const g = this.game;
+    if (!g) return -1;
+    const t = g.seats[g.turn];
+    if (t && !t.bot && t.pid !== this.pid && this.isLocal(t.pid)) return g.turn;
+    return this.mySeat();
+  }
+
   roll() {
     this.act('roll');
   }
@@ -332,7 +356,9 @@ export class LudoTable {
   }
 
   private act(kind: 'roll' | 'move', token?: number) {
-    if (this.isHost()) this.handle(this.pid, kind, token);
+    const turn = this.game?.seats[this.game.turn];
+    const pid = turn && this.isLocal(turn.pid) ? turn.pid : this.pid;
+    if (this.isHost()) this.handle(pid, kind, token);
     else this.ch.send('act', { pid: this.pid, kind, token });
   }
 

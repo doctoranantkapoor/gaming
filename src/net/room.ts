@@ -1,6 +1,7 @@
 import type { Avatar } from '../game/avatar';
 import { buildLevel, knockback, lavaHeight, onHill, padUnder, punchHits, touching, type Level, type StepEvent } from '../game/engine';
 import { Bot, isBot, makeBotProfiles, type BotView, type Target } from '../game/bots';
+import { cleanChat } from '../game/chatFilter';
 import { NavGraph } from '../game/nav';
 import { boardScore, type RoundReport } from '../game/progress';
 import { MAX_STORY_BEATS, PAD_LETTERS, STORY_BEAT_MS, cellCoords, type GameDef, type GameMode } from '../game/types';
@@ -337,7 +338,8 @@ export class RoomClient {
     const on = (ev: string, fn: (p: any) => void) => this.offs.push(this.ch.on(ev, (p) => !this.destroyed && fn(p)));
     on('hello', () => this.isHost() && this.broadcastState());
     on('state', (p) => this.onState(p));
-    on('chat', (m: ChatMsg) => this.pushChat(m));
+    // Clean what arrives too, so nobody can skip the filter.
+    on('chat', (m: ChatMsg) => m && typeof m.text === 'string' && this.pushChat({ ...m, text: cleanChat(m.text) }));
     on('pos', (p) => this.onPos(p));
     on('bots', (list) => Array.isArray(list) && list.forEach((p) => isBot(String(p?.pid)) && this.onPos(p)));
     on('req', (p) => this.isHost() && this.handleReq(p.pid, p.kind, p.data));
@@ -632,7 +634,7 @@ export class RoomClient {
   /* ---------------- chat ---------------- */
 
   sendChat(text: string) {
-    const t = text.trim().slice(0, 200);
+    const t = cleanChat(text.trim()).slice(0, 200);
     if (!t) return;
     const msg: ChatMsg = { id: uid(8), pid: this.pid, name: this.opts.me.name, text: t, at: Date.now() };
     this.pushChat(msg);

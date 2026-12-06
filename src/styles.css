@@ -779,7 +779,7 @@ code {
 }
 @media (max-width: 860px) {
   .lobby-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .game-panel {
     grid-row: auto;
@@ -1641,8 +1641,10 @@ code {
 .avatar-3d:active {
   cursor: grabbing;
 }
-.avatar-builder {
-  grid-template-columns: 240px minmax(0, 1fr);
+@media (min-width: 601px) {
+  .avatar-builder {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
 }
 .btn-row.center {
   justify-content: center;
@@ -4413,4 +4415,95 @@ select {
 }
 .daily-close {
   z-index: 2;
+}
+
+/* ---------- safe chat: quick messages ---------- */
+.quick-chat {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 0 2px;
+  scrollbar-width: none;
+}
+.quick-chat::-webkit-scrollbar {
+  display: none;
+}
+.quick-chat .chip {
+  flex: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* ---------- Ludo: pass & play + fair dice ---------- */
+.pp-names {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.pp-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  min-height: 36px;
+}
+.pp-name i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: 0 0 0 2px #fff3;
+}
+.pp-name input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+}
+.fair-dice {
+  margin: 10px 0 4px;
+  text-align: center;
+}
+.fair-dice table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.fair-dice th,
+.fair-dice td {
+  padding: 4px 3px;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+}
+.fair-dice td:first-child {
+  text-align: left;
+  white-space: nowrap;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fair-dice th {
+  color: var(--muted);
+  font-weight: 800;
+}
+.fair-dice .link {
+  font-weight: 800;
+}
+.pz-left {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+.chat-panel {
+  min-width: 0;
 }

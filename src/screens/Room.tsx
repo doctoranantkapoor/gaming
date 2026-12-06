@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { QUICK_CHAT } from '../game/chatFilter';
 import { backend, consumePendingHost, inviteLink, nav, online, toast, useAllGames } from '../app';
 import type { Profile } from '../backend/types';
 import { MODE_INFO, MOOD_INFO } from '../game/types';
@@ -223,7 +224,7 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
         <div className="panel chat-panel">
           <h2>Chat</h2>
           <div className="chat-log" ref={chatRef}>
-            {snap.chat.length === 0 && <p className="muted small">Say hi! 👋</p>}
+            {snap.chat.length === 0 && <p className="muted small">Say hi! 👋 Chat is filtered — phone numbers, links and bad words are hidden. Never share where you live.</p>}
             {snap.chat.map((m) =>
               m.system ? (
                 <div key={m.id} className="chat-sys">
@@ -235,6 +236,13 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
                 </div>
               ),
             )}
+          </div>
+          <div className="quick-chat" aria-label="Quick messages">
+            {QUICK_CHAT.map((q) => (
+              <button key={q} type="button" className="chip" onClick={() => client.sendChat(q)}>
+                {q}
+              </button>
+            ))}
           </div>
           <form
             className="chat-form"

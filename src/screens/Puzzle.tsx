@@ -349,6 +349,12 @@ export default function Puzzle({ me }: { me: Profile }) {
           <div className="results-card">
             <span className="results-kicker">{mode === 'daily' ? `📅 Daily #${dailyNumber(today)}` : '♾️ Endless'} · no more moves</span>
             <h1>{game.score.toLocaleString()} pts</h1>
+            {game.tray.some(Boolean) && (
+              <div className="pz-left" aria-label="Pieces that did not fit">
+                <span className="muted small">No space left for:</span>
+                {game.tray.map((p, i) => p && <PieceView key={i} cells={cellsOf(p)} color={p.color} cell={12} />)}
+              </div>
+            )}
             {game.score >= best && game.score > 0 && <p className="level-up">⭐ New best!</p>}
             <p className="muted">
               {game.lines} lines cleared · {game.moves} pieces placed
@@ -368,7 +374,9 @@ export default function Puzzle({ me }: { me: Profile }) {
                 See leaderboard
               </button>
             </div>
-            {mode === 'daily' && <p className="muted small">Same pieces for everyone today — try again to beat your best. New puzzle tomorrow!</p>}
+            <p className="muted small">
+              {mode === 'daily' ? 'Same pieces for everyone today — try again to beat your best. New puzzle tomorrow! ' : ''}Fair pieces: they never get harder as your score goes up.
+            </p>
           </div>
         </div>
       )}

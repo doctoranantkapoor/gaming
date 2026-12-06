@@ -446,7 +446,7 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
                 Log in
               </button>
             </div>
-            <p className="muted small welcome-free">Free to play · Optional Gems, items and Plus from {formatINR(79)}</p>
+            <p className="muted small welcome-free">Free to play · No ads, ever · Optional Gems, items and Plus from {formatINR(79)}</p>
           </div>
         </div>
       )}
