@@ -14,6 +14,7 @@ const Shop = lazy(() => import('./screens/Shop'));
 const Plus = lazy(() => import('./screens/Plus'));
 const Pass = lazy(() => import('./screens/Pass'));
 const Ludo = lazy(() => import('./screens/Ludo'));
+const Puzzle = lazy(() => import('./screens/Puzzle'));
 import { Gem } from './ui/Gem';
 const Studio = lazy(() => import('./screens/Studio'));
 import { AvatarIcon } from './ui/common';
@@ -124,6 +125,8 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
       return <Plus me={me} />;
     case 'pass':
       return <Pass me={me} />;
+    case 'puzzle':
+      return <Puzzle me={me} />;
     case 'ludo':
       return <Ludo key={arg ?? 'home'} code={arg} me={me} />;
     default:

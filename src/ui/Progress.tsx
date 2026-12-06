@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { backend, nav, toast } from '../app';
-import { BADGES, QUEST_TEXT, hasBoard, levelProgress, type BoardRow, type Progress, type Quest, type RoundReport, type RoundReward } from '../game/progress';
-import type { GameMode } from '../game/types';
+import { BADGES, QUEST_TEXT, hasBoard, levelProgress, type BoardRow, type Progress, type Quest, type PlayMode, type RoundReport, type RoundReward } from '../game/progress';
 import { sfx } from '../game/sfx';
 import type { Round, ResultRow } from '../net/room';
 import { roundReport } from '../net/room';
@@ -240,7 +239,7 @@ export function BadgeGrid({ earned }: { earned: string[] }) {
   );
 }
 
-function BoardList({ rows, meId, value }: { rows: BoardRow[]; meId: string; value: (r: BoardRow) => string }) {
+export function BoardList({ rows, meId, value }: { rows: BoardRow[]; meId: string; value: (r: BoardRow) => string }) {
   const medal = ['🥇', '🥈', '🥉'];
   return (
     <ol className="board">
@@ -307,7 +306,7 @@ export function TopPlayers({ meId }: { meId: string }) {
 }
 
 /** Game page: best scores in this game. */
-export function GameBoard({ gameId, mode, meId }: { gameId: string; mode: GameMode; meId: string }) {
+export function GameBoard({ gameId, mode, meId, title = '🏆 Best scores', refresh = 0 }: { gameId: string; mode: PlayMode; meId: string; title?: string; refresh?: number }) {
   const [rows, setRows] = useState<BoardRow[] | null>(null);
   useEffect(() => {
     let live = true;
@@ -318,11 +317,11 @@ export function GameBoard({ gameId, mode, meId }: { gameId: string; mode: GameMo
     return () => {
       live = false;
     };
-  }, [gameId]);
+  }, [gameId, refresh]);
   if (!hasBoard(mode)) return null;
   return (
     <section className="panel game-board">
-      <h2>🏆 Best scores</h2>
+      <h2>{title}</h2>
       {rows === null ? (
         <div className="muted small">Loading…</div>
       ) : rows.length === 0 ? (

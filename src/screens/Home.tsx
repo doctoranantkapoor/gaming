@@ -83,6 +83,18 @@ export default function Home({ me }: { me: Profile }) {
           </span>
           <span className="pill">NEW</span>
         </button>
+        <button className="quick-tile puzzle" onClick={() => nav('/puzzle')}>
+          <span className="pz-mini" aria-hidden="true">
+            {['#ff5d73', '#ffd23f', '', '#4cc9f0', '#4cc9f0', '#3ddc97', '#7b6cff', '', '#3ddc97'].map((c, i) => (
+              <i key={i} style={c ? { background: c } : undefined} />
+            ))}
+          </span>
+          <span>
+            <b>Block Puzzle</b>
+            <span className="small">Daily challenge · clear lines</span>
+          </span>
+          <span className="pill">NEW</span>
+        </button>
       </section>
 
       <DailyPanel />

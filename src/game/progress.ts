@@ -222,8 +222,8 @@ export function boardScore(mode: GameMode, s: { coins: number; kos: number; quiz
 }
 
 /** Does this game mode keep a leaderboard? */
-export function hasBoard(mode: GameMode): boolean {
-  return mode === 'race' || mode === 'coins' || mode === 'battle' || mode === 'quiz' || mode === 'hill';
+export function hasBoard(mode: PlayMode): boolean {
+  return mode === 'race' || mode === 'coins' || mode === 'battle' || mode === 'quiz' || mode === 'hill' || mode === 'puzzle';
 }
 
 /* ---------- offline (this device) progress, same rules as the server ---------- */
