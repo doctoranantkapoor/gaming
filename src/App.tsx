@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { backend, dismissToast, nav, online, toast, useDataVersion, useMe, useRoute, useToasts, useWallet } from './app';
+import { backend, dismissToast, loadBlocked, nav, online, toast, useDataVersion, useMe, useRoute, useToasts, useWallet } from './app';
+import { blocked } from './net/blocked';
 import { isPlus } from './game/shop';
 import type { Profile } from './backend/types';
 import { sfx } from './game/sfx';
@@ -35,13 +36,16 @@ export default function App() {
   useEffect(() => {
     if (!me) return;
     void online.start(me);
+    void loadBlocked();
     const inbox = backend.channel(`user:${me.id}`);
-    inbox.on('invite', (p: { code: string; from: string; gameTitle: string; path?: string }) => {
+    inbox.on('invite', (p: { code: string; from: string; fromId?: string; gameTitle: string; path?: string }) => {
+      if (blocked.has(p.fromId)) return;
       sfx.pop();
       const to = typeof p.path === 'string' && /^\/(ludo|room)\/[A-Za-z0-9-]{2,12}$/.test(p.path) ? p.path : `/room/${p.code}`;
       toast(`${p.from} invited you to play ${p.gameTitle || 'a game'}`, { label: 'Join', run: () => nav(to) });
     });
-    inbox.on('friend', (p: { kind: string; name: string }) => {
+    inbox.on('friend', (p: { kind: string; name: string; fromId?: string }) => {
+      if (blocked.has(p.fromId)) return;
       sfx.pop();
       backend.touch?.();
       toast(

@@ -4,6 +4,7 @@ import { LUDO_MODES, botPick, colorsFor, moveToken, newLudoGame, rollDice, setBo
 import type { PresenceEntry, Profile, RealtimeChannel } from '../backend/types';
 import { uid } from '../backend/local';
 import { EMOTES } from './room';
+import { blocked } from './blocked';
 
 /**
  * A Ludo table. The host (the oldest player who has the game) rolls the dice and
@@ -117,7 +118,7 @@ export class LudoTable {
     on('hello', () => this.isHost() && this.broadcast());
     on('state', (p) => this.onState(p));
     on('act', (p) => this.isHost() && this.handle(String(p?.pid), p?.kind, p?.token));
-    on('emote', (p) => this.applyEmote(p?.pid, p?.e));
+    on('emote', (p) => !this.isBlockedPid(p?.pid) && this.applyEmote(p?.pid, p?.e));
     this.offs.push(this.ch.onPresence(() => this.onPresence()));
     await this.ch.subscribe();
     this.ch.track({ ...this.presence() });
@@ -426,6 +427,13 @@ export class LudoTable {
   private botEmote(pid: string, pick: string[]) {
     const e = pick[Math.floor(this.rand() * pick.length)];
     if (this.applyEmote(pid, e)) this.ch.send('emote', { pid, e });
+  }
+
+  /** Someone you blocked: their emotes are hidden from you. */
+  private isBlockedPid(pid: unknown): boolean {
+    if (typeof pid !== 'string') return false;
+    const userId = this.game?.seats.find((s) => s.pid === pid)?.userId ?? this.players().find((p) => p.pid === pid)?.userId;
+    return blocked.has(userId);
   }
 
   private applyEmote(pid: unknown, emote: unknown): boolean {

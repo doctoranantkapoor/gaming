@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { AccountInfo } from '../backend/types';
-import { backend, nav, online, toast } from '../app';
+import { backend, nav, online, toast, unblockPlayer, useBlocked } from '../app';
 import type { Profile as P } from '../backend/types';
 import { disableTilt, enableTilt, getSettings, onSettings, setSettings } from '../game/fx';
 import { isMuted, setMuted } from '../game/sfx';
@@ -8,6 +8,8 @@ import { AvatarBuilder, InterestPicker } from './Onboarding';
 import { SiteLinks } from '../ui/SiteLinks';
 import { BadgeGrid, LevelChip, XpBar, useProgress } from '../ui/Progress';
 import { BADGES } from '../game/progress';
+import { AvatarIcon } from '../ui/common';
+import { SafetyTip } from '../ui/Safety';
 
 export default function Profile({ me }: { me: P }) {
   const [avatar, setAvatar] = useState(me.avatar);
@@ -179,6 +181,8 @@ export default function Profile({ me }: { me: P }) {
         </div>
       </div>
 
+      <BlockedPanel />
+
       <div className="panel">
         <h2>Accounts on this device</h2>
         <p className="muted small">Switch to another account that has logged in here.</p>
@@ -208,6 +212,53 @@ export default function Profile({ me }: { me: P }) {
         <p className="muted small">Questions or a problem with a payment? We’re here to help.</p>
         <SiteLinks />
       </div>
+    </div>
+  );
+}
+
+/** Players you blocked, with a way to unblock them. */
+function BlockedPanel() {
+  const ids = useBlocked();
+  const [list, setList] = useState<P[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    void backend
+      .listBlocked()
+      .then((l) => live && setList(l))
+      .catch(() => live && setList([]));
+    return () => {
+      live = false;
+    };
+  }, [ids]);
+  const shown = (list ?? []).filter((p) => ids.has(p.id));
+  return (
+    <div className="panel">
+      <h2>🛡️ Safety & blocked players</h2>
+      {list === null ? (
+        <p className="muted small">Loading…</p>
+      ) : shown.length === 0 ? (
+        <p className="muted small">You haven’t blocked anyone. To block or report someone, tap ⋯ next to their name, or tap their name in chat.</p>
+      ) : (
+        <ul className="player-list">
+          {shown.map((p) => (
+            <li key={p.id}>
+              <AvatarIcon avatar={p.avatar} size={36} />
+              <span className="name">{p.name}</span>
+              <button
+                className="btn small"
+                onClick={() =>
+                  void unblockPlayer(p.id)
+                    .then(() => toast(`${p.name} is unblocked`))
+                    .catch(() => toast('Something went wrong. Please try again.'))
+                }
+              >
+                Unblock
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <SafetyTip />
     </div>
   );
 }

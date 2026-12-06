@@ -70,10 +70,15 @@ export interface RealtimeChannel {
   leave(): void;
 }
 
-export type FriendRequestResult = 'sent' | 'accepted' | 'already-friends' | 'already-sent' | 'self' | 'not-found';
+export type FriendRequestResult = 'sent' | 'accepted' | 'already-friends' | 'already-sent' | 'self' | 'not-found' | 'blocked';
 
 /** How you're connected to another player. */
-export type FriendRelation = 'friend' | 'sent' | 'incoming' | null;
+export type FriendRelation = 'friend' | 'sent' | 'incoming' | 'blocked' | null;
+
+/** Why a player is being reported. */
+export type ReportReason = 'bad-words' | 'bullying' | 'cheating' | 'unsafe' | 'bad-name' | 'other';
+/** 'already': you reported this player today. 'limit': too many reports today. */
+export type ReportResult = 'reported' | 'already' | 'limit';
 export interface PlayerMatch {
   profile: Profile;
   relation: FriendRelation;
@@ -121,6 +126,13 @@ export interface Backend {
   respondFriendRequest(id: string, accept: boolean): Promise<void>;
   listFriends(): Promise<Profile[]>;
   removeFriend(userId: string): Promise<void>;
+
+  /* Safety: blocking hides their chat and emotes, ends the friendship and stops friend requests. */
+  blockPlayer(userId: string): Promise<void>;
+  unblockPlayer(userId: string): Promise<void>;
+  listBlocked(): Promise<Profile[]>;
+  /** Report a player for review. Reporting also blocks them. */
+  reportPlayer(userId: string, reason: ReportReason, details?: string, context?: string): Promise<ReportResult>;
 
   /* Gems */
   wallet(): Promise<Wallet>;

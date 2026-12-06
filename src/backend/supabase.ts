@@ -3,7 +3,7 @@ import type { GameDef } from '../game/types';
 import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
 import type { BoardRow, Progress, RoundReport, RoundReward } from '../game/progress';
 import type { PassClaim, SeasonPass } from '../game/pass';
-import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel } from './types';
+import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel, ReportReason, ReportResult } from './types';
 
 /**
  * Online backend: players on any device share games, friends, Gems and
@@ -436,6 +436,28 @@ export class SupabaseBackend implements Backend {
   async removeFriend(userId: string) {
     await this.rpc('remove_friend', { p_other: userId });
     this.emit();
+  }
+
+  /* ---------- safety ---------- */
+
+  async blockPlayer(userId: string) {
+    await this.rpc('block_player', { p_other: userId });
+    this.emit();
+  }
+
+  async unblockPlayer(userId: string) {
+    await this.rpc('unblock_player', { p_other: userId });
+    this.emit();
+  }
+
+  async listBlocked() {
+    return ((await this.rpc<any[]>('my_blocks', {})) ?? []).map((r) => toProfile(r));
+  }
+
+  async reportPlayer(userId: string, reason: ReportReason, details = '', context = '') {
+    const r = await this.rpc<ReportResult>('report_player', { p_other: userId, p_reason: reason, p_details: details, p_context: context });
+    this.emit();
+    return r;
   }
 
   /* ---------- gems ---------- */

@@ -45,7 +45,7 @@ export function InviteModal({
               className="btn small primary"
               disabled={sent.has(f.id)}
               onClick={() => {
-                backend.notify(f.id, 'invite', { code, from: me.name, gameTitle, path });
+                backend.notify(f.id, 'invite', { code, from: me.name, fromId: me.id, gameTitle, path });
                 setSent(new Set([...sent, f.id]));
               }}
             >

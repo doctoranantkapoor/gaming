@@ -2,6 +2,7 @@ import type { Avatar } from '../game/avatar';
 import { buildLevel, knockback, lavaHeight, onHill, padUnder, punchHits, touching, type Level, type StepEvent } from '../game/engine';
 import { Bot, isBot, makeBotProfiles, type BotView, type Target } from '../game/bots';
 import { cleanChat } from '../game/chatFilter';
+import { blocked } from './blocked';
 import { NavGraph } from '../game/nav';
 import { boardScore, type RoundReport } from '../game/progress';
 import { MAX_STORY_BEATS, PAD_LETTERS, STORY_BEAT_MS, cellCoords, type GameDef, type GameMode } from '../game/types';
@@ -40,6 +41,8 @@ export type RoomStatus = 'lobby' | 'playing' | 'results';
 export interface ChatMsg {
   id: string;
   pid: string;
+  /** Account of the sender (to hide players you blocked). */
+  uid?: string;
   name: string;
   text: string;
   at: number;
@@ -339,7 +342,7 @@ export class RoomClient {
     on('hello', () => this.isHost() && this.broadcastState());
     on('state', (p) => this.onState(p));
     // Clean what arrives too, so nobody can skip the filter.
-    on('chat', (m: ChatMsg) => m && typeof m.text === 'string' && this.pushChat({ ...m, text: cleanChat(m.text) }));
+    on('chat', (m: ChatMsg) => m && typeof m.text === 'string' && !this.isBlockedPid(m.pid, m.uid) && this.pushChat({ ...m, text: cleanChat(m.text) }));
     on('pos', (p) => this.onPos(p));
     on('bots', (list) => Array.isArray(list) && list.forEach((p) => isBot(String(p?.pid)) && this.onPos(p)));
     on('req', (p) => this.isHost() && this.handleReq(p.pid, p.kind, p.data));
@@ -349,7 +352,7 @@ export class RoomClient {
     on('tag', (p) => this.applyTag(p.from, p.to));
     on('hit', (p) => this.applyHit(p.from, p.to, p.dx, p.dz, p.hp));
     on('ko', (p) => this.applyKo(p.pid, p.by, p.scores));
-    on('emote', (p) => this.applyEmote(p?.pid, p?.e));
+    on('emote', (p) => !this.isBlockedPid(p?.pid) && this.applyEmote(p?.pid, p?.e));
     on('life', (p) => this.applyLife(p.pid, p.lives));
     on('hill', (p) => this.applyHill(p.pid, p.ms));
     on('q', (p) => this.applyQuestion(p));
@@ -477,6 +480,17 @@ export class RoomClient {
   private presenceState() {
     const me = this.opts.me;
     return { pid: this.pid, userId: me.id, name: me.name, avatar: me.avatar, joinedAt: this.joinedAt, host: this.claimHost, plus: !!me.plusUntil && me.plusUntil > Date.now() };
+  }
+
+  /** The account behind a player in this room (bots have none). */
+  userIdOf(pid: string): string | null {
+    return this.round?.roster[pid]?.userId ?? this.players().find((p) => p.pid === pid)?.userId ?? null;
+  }
+
+  /** Someone you blocked: their chat and emotes are hidden from you. */
+  private isBlockedPid(pid: unknown, userId?: unknown): boolean {
+    if (typeof userId === 'string' && blocked.has(userId)) return true;
+    return typeof pid === 'string' && blocked.has(this.userIdOf(pid));
   }
 
   players(): RoomPlayer[] {
@@ -636,7 +650,7 @@ export class RoomClient {
   sendChat(text: string) {
     const t = cleanChat(text.trim()).slice(0, 200);
     if (!t) return;
-    const msg: ChatMsg = { id: uid(8), pid: this.pid, name: this.opts.me.name, text: t, at: Date.now() };
+    const msg: ChatMsg = { id: uid(8), pid: this.pid, uid: this.opts.me.id, name: this.opts.me.name, text: t, at: Date.now() };
     this.pushChat(msg);
     this.bcast('chat', msg);
   }

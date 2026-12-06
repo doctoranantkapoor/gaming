@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { backend, nav, shareInvite, toast, useDataVersion, useOnline } from '../app';
+import { backend, nav, shareInvite, toast, useBlocked, useDataVersion, useOnline } from '../app';
 import type { FriendRequest, PlayerMatch, Profile } from '../backend/types';
 import { MODE_INFO } from '../game/types';
 import { AvatarIcon } from '../ui/common';
+import { PlayerMore, SafetyTip } from '../ui/Safety';
 
 export default function Friends({ me }: { me: Profile }) {
   const v = useDataVersion();
   const onlineList = useOnline();
+  const blockedIds = useBlocked();
   const [friends, setFriends] = useState<Profile[]>([]);
   const [reqs, setReqs] = useState<{ incoming: (FriendRequest & { who: Profile | null })[]; outgoing: (FriendRequest & { who: Profile | null })[] }>({ incoming: [], outgoing: [] });
   useEffect(() => {
@@ -60,6 +62,7 @@ export default function Friends({ me }: { me: Profile }) {
           'already-sent': `You already sent ${p.name} a request`,
           self: "That's you 🙂",
           'not-found': 'Player not found',
+          blocked: `You blocked ${p.name}. Unblock them first (tap ⋯).`,
         }[r],
       );
     } catch (e) {
@@ -103,7 +106,9 @@ export default function Friends({ me }: { me: Profile }) {
                   {p.name}
                   <span className="muted small">Code {p.friendCode}</span>
                 </span>
-                {relation === 'friend' ? (
+                {relation === 'blocked' || blockedIds.has(p.id) ? (
+                  <span className="tag blocked">Blocked</span>
+                ) : relation === 'friend' ? (
                   <span className="tag friend">Friends ✓</span>
                 ) : relation === 'sent' ? (
                   <span className="muted small">Request sent</span>
@@ -112,6 +117,7 @@ export default function Friends({ me }: { me: Profile }) {
                     {relation === 'incoming' ? 'Accept' : '+ Add friend'}
                   </button>
                 )}
+                <PlayerMore userId={p.id} name={p.name} context="Friend search" />
               </li>
             ))}
           </ul>
@@ -124,11 +130,11 @@ export default function Friends({ me }: { me: Profile }) {
           the “+ Friend” button.
         </p>
       </div>
-      {reqs.incoming.length > 0 && (
+      {reqs.incoming.some((r) => !blockedIds.has(r.fromId)) && (
         <div className="panel">
           <h2>Friend requests</h2>
           <ul className="player-list">
-            {reqs.incoming.map((r) => (
+            {reqs.incoming.filter((r) => !blockedIds.has(r.fromId)).map((r) => (
               <li key={r.id}>
                 {r.who && <AvatarIcon avatar={r.who.avatar} size={36} />}
                 <span className="name">{r.who?.name ?? 'Someone'}</span>
@@ -138,6 +144,7 @@ export default function Friends({ me }: { me: Profile }) {
                 <button className="btn small" onClick={() => void respond(r.id, r.who?.name ?? 'them', false)}>
                   Decline
                 </button>
+                {r.who && <PlayerMore userId={r.fromId} name={r.who.name} context="Friend request" />}
               </li>
             ))}
           </ul>
@@ -161,9 +168,12 @@ export default function Friends({ me }: { me: Profile }) {
                     Join
                   </button>
                 )}
-                <button className="btn small ghost" onClick={() => backend.removeFriend(f.id)} title="Remove friend">
-                  ✕
-                </button>
+                <PlayerMore
+                  userId={f.id}
+                  name={f.name}
+                  context="Friends list"
+                  actions={[{ label: '💔 Remove friend', run: () => void backend.removeFriend(f.id).then(() => toast(`${f.name} removed from friends`)) }]}
+                />
               </li>
             );
           })}
@@ -172,6 +182,7 @@ export default function Friends({ me }: { me: Profile }) {
       {reqs.outgoing.length > 0 && (
         <p className="muted small">Waiting on: {reqs.outgoing.map((r) => r.who?.name ?? '?').join(', ')}</p>
       )}
+      <SafetyTip>Only add people you know. If someone is mean, tap ⋯ next to their name to block or report them.</SafetyTip>
     </div>
   );
 }

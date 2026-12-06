@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { QUICK_CHAT } from '../game/chatFilter';
-import { backend, consumePendingHost, inviteLink, nav, online, toast, useAllGames } from '../app';
+import { backend, consumePendingHost, inviteLink, nav, online, toast, useAllGames, useBlocked } from '../app';
 import type { Profile } from '../backend/types';
 import { MODE_INFO, MOOD_INFO } from '../game/types';
 import { sfx } from '../game/sfx';
@@ -10,6 +10,7 @@ import Play3D from './Play3D';
 import { RoundRewards } from '../ui/Progress';
 import { InviteModal } from '../ui/Invite';
 import { markPlayed } from '../game/recent';
+import { PlayerMenu, PlayerMore } from '../ui/Safety';
 
 export default function Room({ code, me }: { code: string; me: Profile }) {
   const client = useMemo(() => {
@@ -95,6 +96,8 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
   const [inviting, setInviting] = useState(false);
   const [msg, setMsg] = useState('');
   const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
+  const [menuFor, setMenuFor] = useState<{ userId: string; name: string } | null>(null);
+  const blockedIds = useBlocked();
   const chatRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void backend.listFriends().then((f) => setFriendIds(new Set(f.map((x) => x.id))));
@@ -115,9 +118,20 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
   const addFriend = async (userId: string, name: string) => {
     const r = await backend.sendFriendRequest(userId);
     toast(
-      r === 'sent' ? `Friend request sent to ${name}` : r === 'accepted' ? `You and ${name} are now friends!` : r === 'already-friends' ? `Already friends with ${name}` : 'Request already sent',
+      r === 'sent'
+        ? `Friend request sent to ${name}`
+        : r === 'accepted'
+          ? `You and ${name} are now friends!`
+          : r === 'already-friends'
+            ? `Already friends with ${name}`
+            : r === 'blocked'
+              ? `You blocked ${name}. Unblock them first (tap ⋯).`
+              : 'Request already sent',
     );
   };
+  const isBot = (pid: string) => pid.startsWith('bot-');
+  const userOf = (pid: string, uid?: string) => uid ?? snap.players.find((p) => p.pid === pid)?.userId;
+  const chat = snap.chat.filter((m) => m.system || !blockedIds.has(userOf(m.pid, m.uid) ?? ''));
 
   return (
     <div className="page lobby">
@@ -204,12 +218,18 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
                   {p.pid === client.pid && <span className="tag">you</span>}
                   {p.pid === snap.hostPid && <span className="tag host">host</span>}
                 </span>
-                {p.userId !== me.id && !friendIds.has(p.userId) && (
-                  <button className="btn small" onClick={() => addFriend(p.userId, p.name)}>
-                    + Friend
-                  </button>
+                {blockedIds.has(p.userId) ? (
+                  <span className="tag blocked">blocked</span>
+                ) : (
+                  p.userId !== me.id &&
+                  !friendIds.has(p.userId) && (
+                    <button className="btn small" onClick={() => addFriend(p.userId, p.name)}>
+                      + Friend
+                    </button>
+                  )
                 )}
                 {friendIds.has(p.userId) && <span className="tag friend">friend</span>}
+                {p.userId !== me.id && !isBot(p.pid) && <PlayerMore userId={p.userId} name={p.name} context={`Server ${snap.code}${game ? ` · ${game.title}` : ''}`} />}
               </li>
             ))}
           </ul>
@@ -224,15 +244,27 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
         <div className="panel chat-panel">
           <h2>Chat</h2>
           <div className="chat-log" ref={chatRef}>
-            {snap.chat.length === 0 && <p className="muted small">Say hi! 👋 Chat is filtered — phone numbers, links and bad words are hidden. Never share where you live.</p>}
-            {snap.chat.map((m) =>
+            {chat.length === 0 && (
+              <p className="muted small">Say hi! 👋 Chat is filtered — phone numbers, links and bad words are hidden. Never share where you live. Tap a name to block or report.</p>
+            )}
+            {chat.map((m) =>
               m.system ? (
                 <div key={m.id} className="chat-sys">
                   {m.text}
                 </div>
               ) : (
                 <div key={m.id} className={`chat-msg ${m.pid === client.pid ? 'mine' : ''}`}>
-                  <b>{m.name}</b> {m.text}
+                  {(() => {
+                    const uid = userOf(m.pid, m.uid);
+                    return uid && uid !== me.id && !isBot(m.pid) ? (
+                      <button type="button" className="chat-name" onClick={() => setMenuFor({ userId: uid, name: m.name })} title="Block or report">
+                        {m.name}
+                      </button>
+                    ) : (
+                      <b>{m.name}</b>
+                    );
+                  })()}{' '}
+                  {m.text}
                 </div>
               ),
             )}
@@ -268,6 +300,14 @@ function Lobby({ client, me }: { client: RoomClient; me: Profile }) {
             setPicker(false);
           }}
           onClose={() => setPicker(false)}
+        />
+      )}
+      {menuFor && (
+        <PlayerMenu
+          userId={menuFor.userId}
+          name={menuFor.name}
+          context={`Chat in server ${snap.code}: ${chat.filter((m) => userOf(m.pid, m.uid) === menuFor.userId).slice(-3).map((m) => m.text).join(' / ')}`.slice(0, 120)}
+          onClose={() => setMenuFor(null)}
         />
       )}
       {inviting && <InviteModal code={snap.code} gameTitle={game?.title ?? ''} me={me} link={inviteLink(snap.code)} onClose={() => setInviting(false)} />}

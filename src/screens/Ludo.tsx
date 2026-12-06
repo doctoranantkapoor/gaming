@@ -29,6 +29,7 @@ import { AvatarIcon } from '../ui/common';
 import { InviteModal, whatsappLink } from '../ui/Invite';
 import { ReportRewards } from '../ui/Progress';
 import { MiniBoard } from './LudoMini';
+import { PlayerMore } from '../ui/Safety';
 import { markPlayed } from '../game/recent';
 import { randomAvatar } from '../game/avatar';
 
@@ -338,6 +339,7 @@ function TableLobby({ table, snap, me }: { table: LudoTable; snap: TableSnap; me
                 {h?.pid === snap.hostPid ? ' · host' : ''}
                 {h?.pid === table.pid ? ' · you' : ''}
               </span>
+              {h && h.userId && h.userId !== me.id && <PlayerMore className="seat-more" userId={h.userId} name={h.name} context={`Ludo table ${snap.code}`} />}
             </div>
           );
         })}
@@ -384,6 +386,7 @@ function LudoPlay({ table, snap, game, solo }: { table: LudoTable; snap: TableSn
   const rolling = useDiceRoll(game.rollN);
   const turnSeat = game.seats[game.turn];
   const humans = game.seats.filter((s) => s.userId).length;
+  const myId = backend.currentUser()?.id;
   const timed = humans >= 2;
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -456,6 +459,7 @@ function LudoPlay({ table, snap, game, solo }: { table: LudoTable; snap: TableSn
               </span>
               {active && timed && !s.bot && <span className="ludo-timer" style={{ width: `${(left / TURN_MS) * 100}%` }} />}
               {em && <span className="ludo-emote">{em}</span>}
+              {s.userId && s.userId !== myId && <PlayerMore className="seat-more" userId={s.userId} name={s.name} context={`Ludo table ${table.code}`} />}
             </div>
           );
         })}

@@ -3661,6 +3661,7 @@ select {
   margin-top: 16px;
 }
 .ludo-seat {
+  position: relative;
   display: grid;
   justify-items: center;
   gap: 4px;
@@ -4749,4 +4750,96 @@ select {
 }
 .cricket-btn.loft {
   background: linear-gradient(135deg, #f76707, #d6336c);
+}
+
+/* ---------- safety: block & report ---------- */
+.btn.danger {
+  background: color-mix(in srgb, var(--bad) 16%, var(--panel2));
+  border-color: color-mix(in srgb, var(--bad) 55%, transparent);
+  color: #ffd6de;
+}
+.btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 28%, var(--panel2));
+}
+.more-btn {
+  min-width: 34px;
+  padding-inline: 8px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  flex: none;
+}
+.seat-more {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+}
+.tag.blocked {
+  background: color-mix(in srgb, var(--bad) 22%, var(--panel2));
+  color: #ffc2cf;
+}
+.safety-menu,
+.report-form {
+  display: grid;
+  gap: 10px;
+}
+.safety-menu .btn {
+  justify-content: flex-start;
+  text-align: left;
+}
+.report-reasons {
+  display: grid;
+  gap: 6px;
+}
+.report-reason {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: var(--bg2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.report-reason.on {
+  border-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, var(--bg2));
+}
+.report-form textarea {
+  width: 100%;
+  resize: vertical;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--text);
+  font: inherit;
+  padding: 10px 12px;
+}
+.safety-tip {
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gold) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gold) 30%, transparent);
+  font-size: 13px;
+  color: #ffeab0;
+}
+.chat-name {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 800;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
 }

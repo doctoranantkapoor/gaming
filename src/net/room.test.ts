@@ -3,6 +3,7 @@ import { LocalBackend, MemoryKV } from '../backend/local';
 import { DEFAULT_AVATAR } from '../game/avatar';
 import { BUILTIN_GAMES } from '../game/builtins';
 import { computeResults, EMOTES, RoomClient, type Round } from './room';
+import { blocked } from './blocked';
 
 const coinGame = BUILTIN_GAMES.find((g) => g.mode === 'coins')!;
 
@@ -177,5 +178,43 @@ describe('emotes', () => {
     expect(guest.sendEmote('💩')).toBe(false);
     await until(() => seen.length === 1);
     expect(seen).toEqual([`guest:${EMOTES[0]}`]);
+  });
+
+  it('hides chat and emotes from a player you blocked', async () => {
+    const hub = `test-${Math.random()}`;
+    const a = await device('Ava', hub);
+    const b = await device('Ben', hub);
+    const host = new RoomClient({ code: 'BLK1', me: a.me, channel: a.be.channel('room:BLK1'), game: coinGame, countdownMs: 50, bots: 0 });
+    rooms.push(host);
+    await host.start();
+    const guest = new RoomClient({ code: 'BLK1', me: b.me, channel: b.be.channel('room:BLK1'), countdownMs: 50, bots: 0 });
+    rooms.push(guest);
+    await guest.start();
+    await until(() => guest.getSnapshot().hasState && guest.getSnapshot().players.length === 2);
+    guest.sendChat('before');
+    await until(() => host.getSnapshot().chat.some((c) => c.text === 'before'));
+    expect(host.getSnapshot().chat.find((c) => c.text === 'before')?.uid).toBe(b.me.id);
+
+    blocked.add(b.me.id); // Ava blocks Ben
+    try {
+      guest.sendChat('after');
+      host.sendChat('ping');
+      await until(() => guest.getSnapshot().chat.some((c) => c.text === 'ping'));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(host.getSnapshot().chat.some((c) => c.text === 'after')).toBe(false);
+
+      host.startRound();
+      await until(() => guest.getSnapshot().status === 'playing');
+      const seen: string[] = [];
+      host.onGameEvent((e) => e.type === 'emote' && seen.push(e.pid));
+      guest.onGameEvent((e) => e.type === 'emote' && seen.push(`g:${e.pid}`));
+      expect(guest.sendEmote(EMOTES[0])).toBe(true);
+      expect(host.sendEmote(EMOTES[1])).toBe(true);
+      await until(() => seen.includes(`g:${host.pid}`));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(seen).not.toContain(guest.pid); // Ava never sees Ben's emote
+    } finally {
+      blocked.remove(b.me.id);
+    }
   });
 });

@@ -7,6 +7,7 @@ import type { Profile } from './backend/types';
 import { BUILTIN_GAMES, findBuiltin } from './game/builtins';
 import { normalizeGame, type GameDef } from './game/types';
 import { OnlineService } from './net/online';
+import { blocked } from './net/blocked';
 
 /**
  * App-wide singletons. With Supabase settings (VITE_SUPABASE_URL / VITE_SUPABASE_KEY)
@@ -91,6 +92,32 @@ export function useMe(): Profile | null {
   const [me, setMe] = useState(() => backend.currentUser());
   useEffect(() => setMe(backend.currentUser()), [v]);
   return me;
+}
+
+/* ---------------- blocked players ---------------- */
+
+/** Load the players you blocked (call after logging in). */
+export async function loadBlocked() {
+  try {
+    blocked.set((await backend.listBlocked()).map((p) => p.id));
+  } catch {
+    /* offline: keep what we have */
+  }
+}
+
+/** Players you blocked, live. */
+export function useBlocked(): ReadonlySet<string> {
+  return useSyncExternalStore(blocked.subscribe, blocked.snapshot);
+}
+
+export async function blockPlayer(userId: string) {
+  await backend.blockPlayer(userId);
+  blocked.add(userId);
+}
+
+export async function unblockPlayer(userId: string) {
+  await backend.unblockPlayer(userId);
+  blocked.remove(userId);
 }
 
 export function useOnline() {

@@ -2,7 +2,7 @@ import type { GameDef } from '../game/types';
 import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, PLUS_PLANS, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, localDailyDeal, rollWheel, type Wallet } from '../game/shop';
 import { applyRound, claimLocalQuest, emptyLocalProgress, levelOf, rollDay, toProgress, type BoardRow, type LocalProgress, type RoundReport } from '../game/progress';
 import { PASS_PRICE, PASS_TIERS, PASS_TIER_PRICE, PASS_TIER_XP, claimLocal, freshLocalPass, toSeasonPass, type LocalPass } from '../game/pass';
-import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PlayerMatch, PresenceEntry, Profile, RealtimeChannel } from './types';
+import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PlayerMatch, PresenceEntry, Profile, RealtimeChannel, ReportReason, ReportResult } from './types';
 
 /**
  * Backend that keeps everything on this device.
@@ -232,6 +232,8 @@ const K = {
   progress: 'pf:progress',
   scores: 'pf:scores',
   pass: 'pf:pass',
+  blocks: 'pf:blocks',
+  reports: 'pf:reports',
 };
 
 interface LW {
@@ -507,7 +509,9 @@ export class LocalBackend implements Backend {
     if (q.length < 2) return [];
     const me = this.me();
     const reqs = this.requests();
+    const blocks = this.blocks();
     const relation = (id: string): FriendRelation => {
+      if (blocks[me.id]?.includes(id)) return 'blocked';
       const between = reqs.filter((r) => (r.fromId === me.id && r.toId === id) || (r.fromId === id && r.toId === me.id));
       if (between.some((r) => r.status === 'accepted')) return 'friend';
       if (between.some((r) => r.status === 'pending' && r.fromId === me.id)) return 'sent';
@@ -515,7 +519,7 @@ export class LocalBackend implements Backend {
       return null;
     };
     return Object.values(this.profiles())
-      .filter((p) => p.id !== me.id && ((p.username ?? p.name).toLowerCase().startsWith(q) || p.name.toLowerCase().startsWith(q) || p.friendCode === q.toUpperCase()))
+      .filter((p) => p.id !== me.id && !blocks[p.id]?.includes(me.id) && ((p.username ?? p.name).toLowerCase().startsWith(q) || p.name.toLowerCase().startsWith(q) || p.friendCode === q.toUpperCase()))
       .slice(0, 8)
       .map((p) => ({ profile: p, relation: relation(p.id) }));
   }
@@ -524,6 +528,9 @@ export class LocalBackend implements Backend {
     const me = this.me();
     if (toId === me.id) return 'self';
     if (!this.profiles()[toId]) return 'not-found';
+    const blocks = this.blocks();
+    if (blocks[me.id]?.includes(toId)) return 'blocked';
+    if (blocks[toId]?.includes(me.id)) return 'sent'; // they blocked you: it quietly goes nowhere
     const reqs = this.requests();
     const between = reqs.filter((r) => (r.fromId === me.id && r.toId === toId) || (r.fromId === toId && r.toId === me.id));
     if (between.some((r) => r.status === 'accepted')) return 'already-friends';
@@ -575,6 +582,48 @@ export class LocalBackend implements Backend {
       (r) => !((r.fromId === me.id && r.toId === userId) || (r.fromId === userId && r.toId === me.id)),
     );
     this.write(K.requests, reqs);
+  }
+
+  /* safety */
+
+  private blocks(): Record<string, string[]> {
+    return this.read(K.blocks, {} as Record<string, string[]>);
+  }
+
+  async blockPlayer(userId: string) {
+    const me = this.me();
+    if (userId === me.id || !this.profiles()[userId]) return;
+    const all = this.blocks();
+    all[me.id] = [userId, ...(all[me.id] ?? []).filter((x) => x !== userId)];
+    this.write(K.blocks, all);
+    await this.removeFriend(userId);
+  }
+
+  async unblockPlayer(userId: string) {
+    const me = this.me();
+    const all = this.blocks();
+    all[me.id] = (all[me.id] ?? []).filter((x) => x !== userId);
+    this.write(K.blocks, all);
+  }
+
+  async listBlocked() {
+    const me = this.me();
+    const profiles = this.profiles();
+    return (this.blocks()[me.id] ?? []).map((id) => profiles[id]).filter(Boolean);
+  }
+
+  async reportPlayer(userId: string, reason: ReportReason, details = '', context = ''): Promise<ReportResult> {
+    const me = this.me();
+    if (userId === me.id || !this.profiles()[userId]) throw new Error('player not found');
+    await this.blockPlayer(userId);
+    const day = Date.now() - 864e5;
+    const reports = this.read(K.reports, [] as { from: string; to: string; reason: ReportReason; details: string; context: string; at: number }[]);
+    const today = reports.filter((r) => r.from === me.id && r.at > day);
+    if (today.some((r) => r.to === userId)) return 'already';
+    if (today.length >= 20) return 'limit';
+    reports.push({ from: me.id, to: userId, reason, details: details.trim().slice(0, 500), context: context.slice(0, 120), at: Date.now() });
+    this.write(K.reports, reports.slice(-200));
+    return 'reported';
   }
 
   /* gems (offline mode: kept on this device; real-money purchases need the online server) */
