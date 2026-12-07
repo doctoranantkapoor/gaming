@@ -27,6 +27,7 @@ import { MiniBoard } from "./LudoMini";
 import { CarromMini, SnakesMini } from "./BoardMinis";
 import { LeagueStrip } from "./League";
 import { PassStrip } from "./Pass";
+import { SPORT_LIST, sportMeta, type SportMeta } from "../game/sports/list";
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
 const catInfo = (id: CategoryId) => ALL_CATS.find((c) => c.id === id)!;
@@ -260,6 +261,10 @@ export default function Home({ me }: { me: Profile }) {
             if (r.id === "carrom") return <CarromCard key="carrom" />;
             if (r.id === "puzzle") return <PuzzleCard key="puzzle" />;
             if (r.id === "cricket") return <CricketCard key="cricket" />;
+            if (r.id.startsWith("sport-")) {
+              const sp = sportMeta(r.id.slice(6));
+              return sp ? <SportCard key={r.id} s={sp} /> : null;
+            }
             const g = everything.find((x) => x.id === r.id);
             return g ? card(g) : null;
           })}
@@ -323,6 +328,20 @@ export default function Home({ me }: { me: Profile }) {
           )}
         </section>
       )}
+
+      <Row
+        title="🏟️ Sports"
+        action={
+          <button className="btn small" onClick={() => nav("/sports")}>
+            All sports →
+          </button>
+        }
+      >
+        <CricketCard />
+        {SPORT_LIST.map((sp) => (
+          <SportCard key={sp.id} s={sp} />
+        ))}
+      </Row>
 
       <div className="home-today">
         <DailyPanel compact />
@@ -497,6 +516,23 @@ function CricketCard() {
         <div className="game-title">Cricket</div>
         <div className="game-meta">
           <span>Super Over</span>
+        </div>
+      </div>
+    </button>
+  );
+}
+
+function SportCard({ s }: { s: SportMeta }) {
+  return (
+    <button className="game-card special-card sport" onClick={() => nav(`/sports/${s.id}`)}>
+      <div className="thumb-wrap special-thumb" style={{ background: `linear-gradient(135deg, ${s.colors[0]}, ${s.colors[1]})` }}>
+        <span className="sport-card-icon">{s.icon}</span>
+        <span className="mode-chip">🏟️ Sports</span>
+      </div>
+      <div className="game-card-body">
+        <div className="game-title">{s.name}</div>
+        <div className="game-meta">
+          <span>{s.tagline}</span>
         </div>
       </div>
     </button>

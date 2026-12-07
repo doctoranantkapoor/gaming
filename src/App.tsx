@@ -18,6 +18,8 @@ const Ludo = lazy(() => import('./screens/Ludo'));
 const Puzzle = lazy(() => import('./screens/Puzzle'));
 const Cricket = lazy(() => import('./screens/Cricket'));
 const Carrom = lazy(() => import('./screens/Carrom'));
+const Sports = lazy(() => import('./screens/Sports'));
+const SportPlay = lazy(() => import('./screens/Sports').then((m) => ({ default: m.SportPlay })));
 import League from './screens/League';
 import { Gem } from './ui/Gem';
 const Studio = lazy(() => import('./screens/Studio'));
@@ -77,7 +79,7 @@ export default function App() {
     );
 
   const [page, arg] = route;
-  const fullscreen = page === 'room' || page === 'practice' || page === 'studio' || ((page === 'ludo' || page === 'snakes' || page === 'carrom') && !!arg);
+  const fullscreen = page === 'room' || page === 'practice' || page === 'studio' || page === 'sport' || ((page === 'ludo' || page === 'snakes' || page === 'carrom') && !!arg);
   return (
     <div className={`app ${fullscreen ? 'fullscreen' : ''}`}>
       {!fullscreen && <TopBar me={me} page={page ?? ''} />}
@@ -142,6 +144,10 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
       return <League />;
     case 'carrom':
       return <Carrom key={arg ?? 'home'} arg={arg} me={me} />;
+    case 'sports':
+      return <Sports key={arg ?? 'hub'} id={arg} me={me} />;
+    case 'sport':
+      return <SportPlay key={arg} id={arg ?? ''} me={me} />;
     case 'snakes':
       return <Ludo kind="snakes" key={`snakes-${arg ?? 'home'}`} code={arg} me={me} />;
     default:
