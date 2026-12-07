@@ -15,6 +15,7 @@ import { Dice, FairDice, useDiceRoll } from '../ui/Dice';
 import { ReportRewards } from '../ui/Progress';
 import { PlayerMore } from '../ui/Safety';
 import { t } from '../i18n';
+import { CELL_COLORS } from './BoardMinis';
 
 type Pt = { x: number; y: number };
 
@@ -47,7 +48,6 @@ function snakePoints(head: number, tail: number): Pt[] {
 }
 
 const SNAKE_COLORS = ['#2e7d32', '#6a1b9a', '#e65100', '#00838f', '#c2185b', '#558b2f', '#4527a0', '#ef6c00'];
-const CELL_COLORS = ['#ffe9a8', '#c8ecc4', '#bfe0fb', '#fbcfe0', '#e2d3f7'];
 
 const pathOf = (pts: Pt[]) => pts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(3)} ${p.y.toFixed(3)}`).join(' ');
 
@@ -451,38 +451,5 @@ function SnakesResults({ table, snap, game, mySeat, solo, passPlay }: { table: L
         </div>
       </div>
     </div>
-  );
-}
-
-/** A small decorative board for the menu and the home page. */
-export function SnakesMini({ size = 150 }: { size?: number }) {
-  const cells = [];
-  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) cells.push(<rect key={`${r}${c}`} x={c * 2} y={r * 2} width={2} height={2} fill={CELL_COLORS[(c + r * 2) % CELL_COLORS.length]} />);
-  return (
-    <svg className="ludo-mini snakes-mini" width={size} height={size} viewBox="0 0 10 10" aria-hidden="true">
-      <clipPath id="snl-mini-clip">
-        <rect width={10} height={10} rx={1} />
-      </clipPath>
-      <g clipPath="url(#snl-mini-clip)">
-        {cells}
-        <g stroke="#6d4320" strokeWidth={0.35} strokeLinecap="round">
-          <line x1={1.6} y1={9} x2={4.4} y2={1.4} />
-          <line x1={2.9} y1={9.4} x2={5.7} y2={1.8} />
-        </g>
-        <g stroke="#c58a4a" strokeWidth={0.28} strokeLinecap="round">
-          {[0.15, 0.32, 0.49, 0.66, 0.83].map((f) => (
-            <line key={f} x1={1.6 + 2.8 * f} y1={9 - 7.6 * f} x2={2.9 + 2.8 * f} y2={9.4 - 7.6 * f} />
-          ))}
-        </g>
-        <path d="M8.3 1.6 C 5.8 2.6, 9.6 4.4, 7.2 5.6 S 8.6 8.2, 6.4 8.8" fill="none" stroke="#0007" strokeWidth={1} strokeLinecap="round" />
-        <path d="M8.3 1.6 C 5.8 2.6, 9.6 4.4, 7.2 5.6 S 8.6 8.2, 6.4 8.8" fill="none" stroke="#2e7d32" strokeWidth={0.75} strokeLinecap="round" />
-        <path d="M8.3 1.6 C 5.8 2.6, 9.6 4.4, 7.2 5.6 S 8.6 8.2, 6.4 8.8" fill="none" stroke="#a5d6a7" strokeWidth={0.25} strokeDasharray="0.3 0.5" strokeLinecap="round" />
-        <ellipse cx={8.4} cy={1.5} rx={0.8} ry={0.6} fill="#2e7d32" stroke="#0007" strokeWidth={0.1} />
-        <circle cx={8.2} cy={1.3} r={0.18} fill="#fff" />
-        <circle cx={8.7} cy={1.3} r={0.18} fill="#fff" />
-        <circle cx={8.2} cy={1.33} r={0.09} fill="#111" />
-        <circle cx={8.7} cy={1.33} r={0.09} fill="#111" />
-      </g>
-    </svg>
   );
 }

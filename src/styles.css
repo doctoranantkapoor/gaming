@@ -4892,3 +4892,60 @@ select {
 .snl-token .ludo-ring {
   transform-origin: 0 0;
 }
+
+/* ---------------- Carrom ---------------- */
+.quick-tile.carrom,
+.special-card.carrom .special-thumb {
+  background: linear-gradient(135deg, #8d5524, #c0392b 55%, #f39c12);
+}
+.carrom-wrap {
+  width: 100%;
+  max-width: min(100%, calc(100dvh - 300px));
+  min-width: min(100%, 280px);
+  margin: 0 auto;
+  aspect-ratio: 1;
+}
+.carrom-canvas {
+  display: block;
+  border-radius: 12px;
+  box-shadow: 0 14px 40px #000a;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.carrom-canvas.live {
+  cursor: grab;
+}
+.carrom-controls {
+  flex-wrap: wrap;
+}
+.carrom-controls .ludo-status {
+  flex: 1 1 200px;
+}
+.carrom-slider {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 2px;
+}
+.carrom-slider input {
+  width: 100%;
+  accent-color: #5b6cff;
+}
+.carrom-slider input.bad {
+  accent-color: #e53935;
+}
+.cr-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  vertical-align: -1px;
+  border: 1px solid #0006;
+}
+.cr-dot.white {
+  background: #f7ecd6;
+}
+.cr-dot.black {
+  background: #2b2b2b;
+  border-color: #fff6;
+}

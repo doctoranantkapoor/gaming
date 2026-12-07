@@ -24,7 +24,7 @@ import { publicRooms } from "../net/online";
 import { AvatarIcon, GameCard, Row } from "../ui/common";
 import { DailyPanel, TopPlayers } from "../ui/Progress";
 import { MiniBoard } from "./LudoMini";
-import { SnakesMini } from "./Snakes";
+import { CarromMini, SnakesMini } from "./BoardMinis";
 import { PassStrip } from "./Pass";
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
@@ -53,7 +53,8 @@ export default function Home({ me }: { me: Profile }) {
   const playedPuzzle = recent.some((r) => r.id === "puzzle");
   const playedCricket = recent.some((r) => r.id === "cricket");
   const playedSnakes = recent.some((r) => r.id === "snakes");
-  const newTiles = [!playedCricket, !playedSnakes, !playedLudo, !playedPuzzle].filter(Boolean).length;
+  const playedCarrom = recent.some((r) => r.id === "carrom");
+  const newTiles = [!playedCricket, !playedCarrom, !playedSnakes, !playedLudo, !playedPuzzle].filter(Boolean).length;
 
   useEffect(() => {
     let live = true;
@@ -255,6 +256,7 @@ export default function Home({ me }: { me: Profile }) {
           {recent.map((r) => {
             if (r.id === "ludo") return <LudoCard key="ludo" />;
             if (r.id === "snakes") return <SnakesCard key="snakes" />;
+            if (r.id === "carrom") return <CarromCard key="carrom" />;
             if (r.id === "puzzle") return <PuzzleCard key="puzzle" />;
             if (r.id === "cricket") return <CricketCard key="cricket" />;
             const g = everything.find((x) => x.id === r.id);
@@ -271,6 +273,16 @@ export default function Home({ me }: { me: Profile }) {
               <span>
                 <b>Cricket</b>
                 <span className="small">Super Over · daily challenge</span>
+              </span>
+              <span className="pill">NEW</span>
+            </button>
+          )}
+          {!playedCarrom && (
+            <button className="quick-tile carrom" onClick={() => nav("/carrom")}>
+              <CarromMini size={74} />
+              <span>
+                <b>Carrom</b>
+                <span className="small">Flick, pocket, grab the Queen</span>
               </span>
               <span className="pill">NEW</span>
             </button>
@@ -502,6 +514,26 @@ function LudoCard() {
         <div className="game-title">Ludo</div>
         <div className="game-meta">
           <span>Family & friends</span>
+        </div>
+      </div>
+    </button>
+  );
+}
+
+function CarromCard() {
+  return (
+    <button
+      className="game-card special-card carrom"
+      onClick={() => nav("/carrom")}
+    >
+      <div className="thumb-wrap special-thumb">
+        <CarromMini size={96} />
+        <span className="mode-chip">🎯 Board game</span>
+      </div>
+      <div className="game-card-body">
+        <div className="game-title">Carrom</div>
+        <div className="game-meta">
+          <span>vs Computer · Pass & play</span>
         </div>
       </div>
     </button>
