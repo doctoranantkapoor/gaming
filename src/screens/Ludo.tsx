@@ -13,7 +13,7 @@ import {
   YARD_ORIGIN,
   cellCenter,
   colorsFor,
-  diceStats,
+  LUDO_RULES,
   stackKey,
   standings,
   yardSpot,
@@ -29,12 +29,46 @@ import { AvatarIcon } from '../ui/common';
 import { InviteModal, whatsappLink } from '../ui/Invite';
 import { ReportRewards } from '../ui/Progress';
 import { MiniBoard } from './LudoMini';
+import { SnakesMini, SnakesPlay } from './Snakes';
+import { Dice, FairDice, useDiceRoll } from '../ui/Dice';
+import type { BoardGame, BoardRules } from '../game/boardgame';
+import { SNAKES_MODES, SNAKES_RULES, type SnakesGame } from '../game/snakes';
 import { PlayerMore } from '../ui/Safety';
 import { t } from '../i18n';
 import { markPlayed } from '../game/recent';
 import { randomAvatar } from '../game/avatar';
 
-/** Set by the Ludo menu right before opening a table. */
+/** Ludo and Snakes & Ladders share this screen: menus, online tables, pass & play and results. */
+export type BoardKind = 'ludo' | 'snakes';
+const KINDS = {
+  ludo: {
+    path: '/ludo',
+    title: 'Ludo',
+    tableTitle: '🎲 Ludo table',
+    kicker: '🎲 BOARD GAME',
+    blurb: 'Play with family and friends online, or against the computer. Roll, race your tokens home, and capture your rivals!',
+    modes: LUDO_MODES as Record<LudoMode, { name: string; icon: string; blurb: string }>,
+    codeLen: 5,
+    codeHint: 'Type the 5-letter table code your friend gave you',
+    share: 'Come play Ludo with me on PlayForge! 🎲 Tap to join my table:',
+    rules: LUDO_RULES as unknown as BoardRules<BoardGame>,
+  },
+  snakes: {
+    path: '/snakes',
+    title: 'Snakes & Ladders',
+    tableTitle: '🐍 Snakes & Ladders table',
+    kicker: '🐍 BOARD GAME',
+    blurb: 'Climb the ladders, dodge the snakes, and race to 100! Play with family on one phone, friends online, or the computer.',
+    modes: SNAKES_MODES,
+    codeLen: 6,
+    codeHint: 'Type the 6-letter table code your friend gave you',
+    share: 'Come play Snakes & Ladders with me on PlayForge! 🐍🪜 Tap to join my table:',
+    rules: SNAKES_RULES as unknown as BoardRules<BoardGame>,
+  },
+} as const;
+type KindInfo = (typeof KINDS)[BoardKind];
+
+/** Set by the menu right before opening a table. */
 let pending: { code: string; host: boolean; seats: number; mode: LudoMode; local?: string[] } | null = null;
 
 const NAMES_KEY = 'pf:ludo:names';
@@ -48,48 +82,48 @@ function savedNames(): string[] {
   return ['Player 2', 'Player 3', 'Player 4'];
 }
 
-const SETTINGS_KEY = 'pf:ludo';
-function savedSettings(): { seats: number; mode: LudoMode } {
+function savedSettings(kind: BoardKind = 'ludo'): { seats: number; mode: LudoMode } {
   try {
-    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
+    const s = JSON.parse(localStorage.getItem(`pf:${kind}`) ?? '{}');
     return { seats: [2, 3, 4].includes(s.seats) ? s.seats : 4, mode: s.mode === 'quick' ? 'quick' : 'classic' };
   } catch {
     return { seats: 4, mode: 'classic' };
   }
 }
-function saveSettings(s: { seats: number; mode: LudoMode }) {
+function saveSettings(kind: BoardKind, s: { seats: number; mode: LudoMode }) {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+    localStorage.setItem(`pf:${kind}`, JSON.stringify(s));
   } catch {
     /* private mode */
   }
 }
 
-export function ludoLink(code: string) {
-  return `${location.origin}${location.pathname}#/ludo/${code}`;
+export function tableLink(kind: BoardKind, code: string) {
+  return `${location.origin}${location.pathname}#${KINDS[kind].path}/${code}`;
 }
 
-export default function Ludo({ code, me }: { code?: string; me: Profile }) {
-  if (!code) return <LudoHome />;
-  return <LudoTableScreen code={code.toUpperCase()} me={me} />;
+export default function Ludo({ code, me, kind = 'ludo' }: { code?: string; me: Profile; kind?: BoardKind }) {
+  if (!code) return <LudoHome kind={kind} />;
+  return <LudoTableScreen code={code.toUpperCase()} me={me} kind={kind} />;
 }
 
 /* ================================================================ menu */
 
-function LudoHome() {
-  const [s, setS] = useState(savedSettings);
+function LudoHome({ kind }: { kind: BoardKind }) {
+  const k = KINDS[kind];
+  const [s, setS] = useState(() => savedSettings(kind));
   const [join, setJoin] = useState('');
   const [pp, setPp] = useState(2);
   const [names, setNames] = useState(savedNames);
   const set = (patch: Partial<typeof s>) => {
     const next = { ...s, ...patch };
     setS(next);
-    saveSettings(next);
+    saveSettings(kind, next);
   };
   const vsComputer = () => {
     const code = `CPU${shortCode(4)}`;
     pending = { code, host: true, seats: s.seats, mode: s.mode };
-    nav(`/ludo/${code}`);
+    nav(`${k.path}/${code}`);
   };
   const passAndPlay = () => {
     const local = names.slice(0, pp - 1).map((n, i) => n.trim().slice(0, 14) || `Player ${i + 2}`);
@@ -100,17 +134,17 @@ function LudoHome() {
     }
     const code = `CPU${shortCode(4)}`;
     pending = { code, host: true, seats: pp, mode: s.mode, local };
-    nav(`/ludo/${code}`);
+    nav(`${k.path}/${code}`);
   };
   const createTable = () => {
-    const code = shortCode(5);
+    const code = shortCode(k.codeLen);
     pending = { code, host: true, seats: 4, mode: s.mode };
-    nav(`/ludo/${code}`);
+    nav(`${k.path}/${code}`);
   };
   const joinTable = () => {
     const c = join.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (c.length < 4) return toast('Type the 5-letter table code your friend gave you');
-    nav(`/ludo/${c}`);
+    if (c.length < 4) return toast(k.codeHint);
+    nav(`${k.path}/${c}`);
   };
   return (
     <div className="page ludo-home">
@@ -118,11 +152,11 @@ function LudoHome() {
         ← Back
       </button>
       <section className="ludo-hero">
-        <MiniBoard />
+        {kind === 'snakes' ? <SnakesMini /> : <MiniBoard />}
         <div>
-          <span className="pass-kicker">🎲 BOARD GAME</span>
-          <h1>Ludo</h1>
-          <p className="muted">Play with family and friends online, or against the computer. Roll, race your tokens home, and capture your rivals!</p>
+          <span className="pass-kicker">{k.kicker}</span>
+          <h1>{k.title}</h1>
+          <p className="muted">{k.blurb}</p>
         </div>
       </section>
 
@@ -140,7 +174,7 @@ function LudoHome() {
               ))}
             </div>
           </div>
-          <ModePicker mode={s.mode} onPick={(mode) => set({ mode })} />
+          <ModePicker modes={k.modes} mode={s.mode} onPick={(mode) => set({ mode })} />
           <button className="btn primary big" onClick={vsComputer}>
             ▶ Play now
           </button>
@@ -176,7 +210,7 @@ function LudoHome() {
               </label>
             ))}
           </div>
-          <ModePicker mode={s.mode} onPick={(mode) => set({ mode })} />
+          <ModePicker modes={k.modes} mode={s.mode} onPick={(mode) => set({ mode })} />
           <button className="btn primary big" onClick={passAndPlay}>
             ▶ Start
           </button>
@@ -199,6 +233,17 @@ function LudoHome() {
 
       <section className="panel ludo-rules">
         <h2>How to play</h2>
+        {kind === 'snakes' ? (
+          <ul>
+            <li>🎲 Roll the dice and move that many squares, from 1 up to 100.</li>
+            <li>🪜 Land at the bottom of a ladder and climb straight up!</li>
+            <li>🐍 Land on a snake’s head and slide down to its tail.</li>
+            <li>6️⃣ A 6 gives you another roll.</li>
+            <li>🏁 First to reach 100 wins. In Classic you need the exact number.</li>
+            <li>{`⏱️ Online, each turn has ${TURN_MS / 1000} seconds — after that the computer rolls for you.`}</li>
+            <li>🎲 <b>Fair dice:</b> every number has the same 1-in-6 chance for everyone — the computer never gets better rolls.</li>
+          </ul>
+        ) : (
         <ul>
           <li>🎲 Roll a <b>6</b> to bring a token out. A 6 also gives you another roll.</li>
           <li>🏃 Move round the board, then up your coloured path to the middle.</li>
@@ -208,20 +253,21 @@ function LudoHome() {
           <li>⏱️ Online, each turn has {TURN_MS / 1000} seconds — after that the computer plays for you.</li>
           <li>🎲 <b>Fair dice:</b> every number has the same 1-in-6 chance for everyone — the computer never gets better rolls. See everyone’s dice at the end of each game.</li>
         </ul>
+        )}
       </section>
     </div>
   );
 }
 
-function ModePicker({ mode, onPick, disabled }: { mode: LudoMode; onPick: (m: LudoMode) => void; disabled?: boolean }) {
+function ModePicker({ modes, mode, onPick, disabled }: { modes: KindInfo['modes']; mode: LudoMode; onPick: (m: LudoMode) => void; disabled?: boolean }) {
   return (
     <div className="ludo-modes">
-      {(Object.keys(LUDO_MODES) as LudoMode[]).map((m) => (
+      {(Object.keys(modes) as LudoMode[]).map((m) => (
         <button key={m} className={`ludo-mode ${mode === m ? 'on' : ''}`} onClick={() => onPick(m)} disabled={disabled}>
           <b>
-            {LUDO_MODES[m].icon} {LUDO_MODES[m].name}
+            {modes[m].icon} {modes[m].name}
           </b>
-          <span className="muted small">{LUDO_MODES[m].blurb}</span>
+          <span className="muted small">{modes[m].blurb}</span>
         </button>
       ))}
     </div>
@@ -230,15 +276,17 @@ function ModePicker({ mode, onPick, disabled }: { mode: LudoMode; onPick: (m: Lu
 
 /* ================================================================ table */
 
-function LudoTableScreen({ code, me }: { code: string; me: Profile }) {
+function LudoTableScreen({ code, me, kind }: { code: string; me: Profile; kind: BoardKind }) {
+  const k = KINDS[kind];
   const solo = code.startsWith('CPU');
   const table = useMemo(() => {
     const p = pending?.code === code ? pending : null;
-    const def = savedSettings();
-    return new LudoTable({
+    const def = savedSettings(kind);
+    return new LudoTable<BoardGame>({
       code,
       me,
-      channel: solo ? new OfflineChannel() : backend.channel(`ludo:${code}`),
+      rules: k.rules,
+      channel: solo ? new OfflineChannel() : backend.channel(`${kind}:${code}`),
       host: p?.host ?? solo,
       solo,
       seats: p?.seats ?? def.seats,
@@ -257,8 +305,8 @@ function LudoTableScreen({ code, me }: { code: string; me: Profile }) {
   const [lost, setLost] = useState(false);
   const playing = !!snap.game;
   useEffect(() => {
-    if (playing) markPlayed(me.id, 'ludo');
-  }, [playing, me.id]);
+    if (playing) markPlayed(me.id, kind);
+  }, [playing, me.id, kind]);
   useEffect(() => {
     if (snap.ready) return setLost(false);
     const t = setTimeout(() => setLost(true), 6000);
@@ -272,8 +320,8 @@ function LudoTableScreen({ code, me }: { code: string; me: Profile }) {
           <div className="panel">
             <h2>Table {code} not found</h2>
             <p className="muted">Check the code, or ask your friend to send the link again. The table closes when everyone leaves.</p>
-            <button className="btn primary" onClick={() => nav('/ludo')}>
-              Back to Ludo
+            <button className="btn primary" onClick={() => nav(k.path)}>
+              {kind === 'snakes' ? 'Back to Snakes & Ladders' : 'Back to Ludo'}
             </button>
           </div>
         ) : (
@@ -284,17 +332,20 @@ function LudoTableScreen({ code, me }: { code: string; me: Profile }) {
         )}
       </div>
     );
-  if (!snap.game) return <TableLobby table={table} snap={snap} me={me} />;
-  return <LudoPlay table={table} snap={snap} game={snap.game} solo={solo} />;
+  if (!snap.game) return <TableLobby table={table} snap={snap} me={me} kind={kind} />;
+  if (kind === 'snakes')
+    return <SnakesPlay table={table as unknown as LudoTable<SnakesGame>} snap={snap as unknown as TableSnap<SnakesGame>} game={snap.game as unknown as SnakesGame} solo={solo} />;
+  return <LudoPlay table={table as unknown as LudoTable} snap={snap as unknown as TableSnap} game={snap.game as unknown as LudoGame} solo={solo} />;
 }
 
-function TableLobby({ table, snap, me }: { table: LudoTable; snap: TableSnap; me: Profile }) {
+function TableLobby({ table, snap, me, kind }: { table: LudoTable<BoardGame>; snap: TableSnap<BoardGame>; me: Profile; kind: BoardKind }) {
+  const k = KINDS[kind];
   const [inviting, setInviting] = useState(false);
   const humans = [...snap.players.filter((p) => p.pid === snap.hostPid), ...snap.players.filter((p) => p.pid !== snap.hostPid)].slice(0, 4);
   const total = Math.max(humans.length, snap.seats, 2);
   const colors = colorsFor(total);
   const host = snap.players.find((p) => p.pid === snap.hostPid);
-  const link = ludoLink(snap.code);
+  const link = tableLink(kind, snap.code);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link);
@@ -306,16 +357,16 @@ function TableLobby({ table, snap, me }: { table: LudoTable; snap: TableSnap; me
   return (
     <div className="page ludo-lobby">
       <div className="ludo-top">
-        <button className="btn ghost" onClick={() => nav('/ludo')}>
+        <button className="btn ghost" onClick={() => nav(k.path)}>
           ← Leave
         </button>
-        <b>🎲 Ludo table</b>
+        <b>{k.tableTitle}</b>
       </div>
       <section className="panel ludo-code">
         <span className="muted small">Table code</span>
         <b className="code-big">{snap.code}</b>
         <div className="btn-row center">
-          <a className="btn whatsapp" href={whatsappLink('Come play Ludo with me on PlayForge! 🎲 Tap to join my table:', link)} target="_blank" rel="noreferrer">
+          <a className="btn whatsapp" href={whatsappLink(k.share, link)} target="_blank" rel="noreferrer">
             WhatsApp
           </a>
           <button className="btn" onClick={() => setInviting(true)}>
@@ -359,7 +410,7 @@ function TableLobby({ table, snap, me }: { table: LudoTable; snap: TableSnap; me
               ))}
             </div>
           </div>
-          <ModePicker mode={snap.mode} onPick={(m) => table.setMode(m)} />
+          <ModePicker modes={k.modes} mode={snap.mode} onPick={(m) => table.setMode(m)} />
           <button className="btn primary big" onClick={() => table.startGame()}>
             ▶ Start game
           </button>
@@ -367,10 +418,10 @@ function TableLobby({ table, snap, me }: { table: LudoTable; snap: TableSnap; me
         </section>
       ) : (
         <p className="panel center-text">
-          Waiting for <b>{host?.name ?? 'the host'}</b> to start · {LUDO_MODES[snap.mode].icon} {LUDO_MODES[snap.mode].name}
+          Waiting for <b>{host?.name ?? 'the host'}</b> to start · {k.modes[snap.mode].icon} {k.modes[snap.mode].name}
         </p>
       )}
-      {inviting && <InviteModal code={snap.code} gameTitle="Ludo" me={me} link={link} path={`/ludo/${snap.code}`} onClose={() => setInviting(false)} />}
+      {inviting && <InviteModal code={snap.code} gameTitle={k.title} me={me} link={link} path={`${k.path}/${snap.code}`} onClose={() => setInviting(false)} />}
     </div>
   );
 }
@@ -556,44 +607,6 @@ function useAnimatedTokens(game: LudoGame): number[][] {
   return shown;
 }
 
-/** True for a moment after each roll, while the dice tumbles. */
-function useDiceRoll(rollN: number): boolean {
-  const [rolling, setRolling] = useState(false);
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    setRolling(true);
-    sfx.dice();
-    const t = setTimeout(() => setRolling(false), 420);
-    return () => clearTimeout(t);
-  }, [rollN]);
-  return rolling;
-}
-
-const PIPS: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
-
-function Dice({ value, rolling }: { value: number; rolling: boolean }) {
-  const [face, setFace] = useState(value || 6);
-  useEffect(() => {
-    if (!rolling) {
-      setFace(value || 6);
-      return;
-    }
-    const t = setInterval(() => setFace(1 + Math.floor(Math.random() * 6)), 70);
-    return () => clearInterval(t);
-  }, [rolling, value]);
-  return (
-    <span className={`dice ${rolling ? 'rolling' : ''} ${!value ? 'blank' : ''}`}>
-      {Array.from({ length: 9 }, (_, i) => (
-        <i key={i} className={PIPS[face].includes(i) ? 'pip' : ''} />
-      ))}
-    </span>
-  );
-}
-
 function Board({ game, shown, mySeat, canMove, onMove }: { game: LudoGame; shown: number[][]; mySeat: number; canMove: boolean; onMove: (t: number) => void }) {
   // Group tokens that share a square so they sit side by side.
   const stacks = new Map<string, { seat: number; token: number }[]>();
@@ -756,45 +769,3 @@ function LudoResults({ table, snap, game, mySeat, solo, passPlay }: { table: Lud
   );
 }
 
-/** Everyone's dice, so you can see nobody got special rolls. */
-function FairDice({ game }: { game: LudoGame }) {
-  const [open, setOpen] = useState(false);
-  if (!game.rolled) return null;
-  return (
-    <div className="fair-dice">
-      <button className="link small" onClick={() => setOpen(!open)}>
-        🎲 Fair dice — see everyone’s rolls {open ? '▴' : '▾'}
-      </button>
-      {open && (
-        <table>
-          <thead>
-            <tr>
-              <th />
-              {[1, 2, 3, 4, 5, 6].map((f) => (
-                <th key={f}>{f}</th>
-              ))}
-              <th>avg</th>
-            </tr>
-          </thead>
-          <tbody>
-            {game.seats.map((s, i) => {
-              const st = diceStats(game, i);
-              return (
-                <tr key={i}>
-                  <td>
-                    <span className="ludo-dot" style={{ background: LUDO_COLORS[s.color].hex }} /> {s.name}
-                  </td>
-                  {(game.rolled?.[i] ?? []).map((n, f) => (
-                    <td key={f}>{n}</td>
-                  ))}
-                  <td>{st.rolls ? st.avg.toFixed(1) : '–'}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      {open && <p className="muted small">Every number has the same 1-in-6 chance for every player, people and computer alike. Over many rolls the average is about 3.5.</p>}
-    </div>
-  );
-}

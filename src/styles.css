@@ -4528,7 +4528,8 @@ select {
   transform: rotate(-10deg);
 }
 @media (max-width: 600px) {
-  .quick-games.n3 .quick-tile:first-child {
+  .quick-games.n3 .quick-tile:first-child,
+  .quick-games.n5 .quick-tile:first-child {
     grid-column: span 2;
     flex-direction: row;
     align-items: center;
@@ -4873,4 +4874,21 @@ select {
 }
 .welcome-copy .lang-switch {
   margin-bottom: 10px;
+}
+
+/* ---------------- Snakes & Ladders ---------------- */
+.quick-tile.snakes,
+.special-card.snakes .special-thumb {
+  background: linear-gradient(135deg, #2e7d32, #00897b 55%, #f9a825);
+}
+.snakes-board-wrap {
+  aspect-ratio: 10.2 / 11.1;
+  max-width: min(100%, calc((100dvh - 300px) * 0.92));
+}
+.snakes-board text {
+  font-family: inherit;
+  pointer-events: none;
+}
+.snl-token .ludo-ring {
+  transform-origin: 0 0;
 }

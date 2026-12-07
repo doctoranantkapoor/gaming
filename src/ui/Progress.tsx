@@ -190,6 +190,8 @@ export function DailyPanel({ compact = false }: { compact?: boolean }) {
 }
 
 const rewarded = new Set<string>();
+type RewardShown = { reward: RoundReward; fromXp: number; roundGems: number };
+const shown = new Map<string, { res: RewardShown; passUp: number }>();
 
 /** Shown on the results screen: XP gained, level bar, new badges and quest ticks. */
 export function RoundRewards({ round, results, pid }: { round: Round | null; results: ResultRow[]; pid: string }) {
@@ -199,9 +201,9 @@ export function RoundRewards({ round, results, pid }: { round: Round | null; res
 
 /** XP, level-ups, badges, quests and pass progress for one finished game (shown once per game id). */
 export function ReportRewards({ id, report }: { id: string | null; report: RoundReport | null }) {
-  const [res, setRes] = useState<{ reward: RoundReward; fromXp: number; roundGems: number } | null>(null);
+  const [res, setRes] = useState<RewardShown | null>(() => (id ? (shown.get(id)?.res ?? null) : null));
   const [prog, setProg] = useState<Progress | null>(null);
-  const [passUp, setPassUp] = useState(0);
+  const [passUp, setPassUp] = useState(() => (id ? (shown.get(id)?.passUp ?? 0) : 0));
   const repRef = useRef(report);
   repRef.current = report;
   const ready = !!report;
@@ -221,8 +223,12 @@ export function ReportRewards({ id, report }: { id: string | null; report: Round
         return;
       }
       const pass1 = reward.gained > 0 ? await backend.myPass().catch(() => null) : null;
-      setPassUp(pass0 && pass1 && pass1.tier > pass0.tier ? pass1.tier : 0);
-      setRes({ reward, fromXp: before?.xp ?? reward.progress.xp - reward.gained, roundGems });
+      const up = pass0 && pass1 && pass1.tier > pass0.tier ? pass1.tier : 0;
+      const r = { reward, fromXp: before?.xp ?? reward.progress.xp - reward.gained, roundGems };
+      // Kept so the card still shows the rewards if it is closed and shown again.
+      shown.set(id, { res: r, passUp: up });
+      setPassUp(up);
+      setRes(r);
       setProg(reward.progress);
       if (reward.levelUps > 0) setTimeout(() => sfx.levelUp(), 700);
     })();

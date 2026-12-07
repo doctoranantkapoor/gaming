@@ -24,6 +24,7 @@ import { publicRooms } from "../net/online";
 import { AvatarIcon, GameCard, Row } from "../ui/common";
 import { DailyPanel, TopPlayers } from "../ui/Progress";
 import { MiniBoard } from "./LudoMini";
+import { SnakesMini } from "./Snakes";
 import { PassStrip } from "./Pass";
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
@@ -51,7 +52,8 @@ export default function Home({ me }: { me: Profile }) {
   const playedLudo = recent.some((r) => r.id === "ludo");
   const playedPuzzle = recent.some((r) => r.id === "puzzle");
   const playedCricket = recent.some((r) => r.id === "cricket");
-  const newTiles = [!playedCricket, !playedLudo, !playedPuzzle].filter(Boolean).length;
+  const playedSnakes = recent.some((r) => r.id === "snakes");
+  const newTiles = [!playedCricket, !playedSnakes, !playedLudo, !playedPuzzle].filter(Boolean).length;
 
   useEffect(() => {
     let live = true;
@@ -133,9 +135,10 @@ export default function Home({ me }: { me: Profile }) {
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, "");
-    if (c.length === 5) nav(`/ludo/${c}`);
+    if (c.length === 6) nav(`/snakes/${c}`);
+    else if (c.length === 5) nav(`/ludo/${c}`);
     else if (c.length === 4) nav(`/room/${c}`);
-    else toast("Codes are 4 letters for a game server, 5 for a Ludo table");
+    else toast("Codes are 4 letters for a game server, 5 for Ludo, 6 for Snakes & Ladders");
   };
 
   return (
@@ -251,6 +254,7 @@ export default function Home({ me }: { me: Profile }) {
         <Row title="⏯ Continue playing">
           {recent.map((r) => {
             if (r.id === "ludo") return <LudoCard key="ludo" />;
+            if (r.id === "snakes") return <SnakesCard key="snakes" />;
             if (r.id === "puzzle") return <PuzzleCard key="puzzle" />;
             if (r.id === "cricket") return <CricketCard key="cricket" />;
             const g = everything.find((x) => x.id === r.id);
@@ -267,6 +271,16 @@ export default function Home({ me }: { me: Profile }) {
               <span>
                 <b>Cricket</b>
                 <span className="small">Super Over · daily challenge</span>
+              </span>
+              <span className="pill">NEW</span>
+            </button>
+          )}
+          {!playedSnakes && (
+            <button className="quick-tile snakes" onClick={() => nav("/snakes")}>
+              <SnakesMini size={74} />
+              <span>
+                <b>Snakes & Ladders</b>
+                <span className="small">Climb, slide, race to 100</span>
               </span>
               <span className="pill">NEW</span>
             </button>
@@ -486,6 +500,26 @@ function LudoCard() {
       </div>
       <div className="game-card-body">
         <div className="game-title">Ludo</div>
+        <div className="game-meta">
+          <span>Family & friends</span>
+        </div>
+      </div>
+    </button>
+  );
+}
+
+function SnakesCard() {
+  return (
+    <button
+      className="game-card special-card snakes"
+      onClick={() => nav("/snakes")}
+    >
+      <div className="thumb-wrap special-thumb">
+        <SnakesMini size={96} />
+        <span className="mode-chip">🎲 Board game</span>
+      </div>
+      <div className="game-card-body">
+        <div className="game-title">Snakes & Ladders</div>
         <div className="game-meta">
           <span>Family & friends</span>
         </div>

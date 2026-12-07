@@ -10,6 +10,7 @@
  * 51..55 = your home path, 56 = home.
  */
 import type { Avatar } from './avatar';
+import type { BoardRules } from './boardgame';
 
 export type LudoMode = 'classic' | 'quick';
 export type LudoPhase = 'roll' | 'move' | 'over';
@@ -228,13 +229,7 @@ export function rollDice(g0: LudoGame, dice: number): LudoGame {
   return g;
 }
 
-/** Fair-dice summary for one seat: total rolls, how many 6s, and the average number. */
-export function diceStats(g: LudoGame, seat: number): { rolls: number; sixes: number; avg: number } {
-  const r = g.rolled?.[seat] ?? [0, 0, 0, 0, 0, 0];
-  const rolls = r.reduce((a, b) => a + b, 0);
-  const sum = r.reduce((a, n, f) => a + n * (f + 1), 0);
-  return { rolls, sixes: r[5], avg: rolls ? sum / rolls : 0 };
-}
+export { diceStats } from './boardgame';
 
 /** Move one of the current player's tokens by the dice. */
 export function moveToken(g0: LudoGame, token: number): LudoGame {
@@ -358,3 +353,12 @@ export function stackKey(color: number, pos: number, token: number): string {
   if (pos >= HOME_PATH_START) return `p${color}-${pos}`;
   return `t${absIndex(color, pos)}`;
 }
+
+export const LUDO_RULES: BoardRules<LudoGame> = {
+  newGame: newLudoGame,
+  roll: rollDice,
+  move: moveToken,
+  setBot,
+  botPick,
+  cheer: (g) => !!g.last?.captured.length,
+};

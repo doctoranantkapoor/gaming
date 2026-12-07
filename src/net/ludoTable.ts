@@ -1,6 +1,7 @@
 import type { Avatar } from '../game/avatar';
 import { makeBotProfiles } from '../game/bots';
-import { LUDO_MODES, botPick, colorsFor, moveToken, newLudoGame, rollDice, setBot, type LudoGame, type LudoMode, type LudoSeat } from '../game/ludo';
+import { LUDO_MODES, LUDO_RULES, colorsFor, type LudoGame, type LudoMode, type LudoSeat } from '../game/ludo';
+import type { BoardGame, BoardRules } from '../game/boardgame';
 import type { PresenceEntry, Profile, RealtimeChannel } from '../backend/types';
 import { uid } from '../backend/local';
 import { EMOTES } from './room';
@@ -39,7 +40,7 @@ export interface TableEmote {
   at: number;
 }
 
-export interface TableSnap {
+export interface TableSnap<G extends BoardGame = LudoGame> {
   code: string;
   players: TablePlayer[];
   hostPid: string | null;
@@ -47,7 +48,7 @@ export interface TableSnap {
   mode: LudoMode;
   /** Seats to fill with computer players when starting (2–4 seats in total). */
   seats: number;
-  game: LudoGame | null;
+  game: G | null;
   /** Local time when the current turn runs out. */
   deadline: number;
   emotes: TableEmote[];
@@ -55,7 +56,7 @@ export interface TableSnap {
   v: number;
 }
 
-export interface TableOptions {
+export interface TableOptions<G extends BoardGame = LudoGame> {
   code: string;
   me: Profile;
   channel: RealtimeChannel;
@@ -68,6 +69,8 @@ export interface TableOptions {
   /** Pass & play: more people taking turns on this same device (besides you). */
   local?: { name: string; avatar: Avatar }[];
   rand?: () => number;
+  /** Which game is played at this table (Ludo unless given). */
+  rules?: BoardRules<G>;
 }
 
 /** Dice use the browser's strong random numbers, so every number has the same 1-in-6 chance for everyone. */
@@ -77,7 +80,7 @@ export function fairRandom(): number {
   return c.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 }
 
-export class LudoTable {
+export class LudoTable<G extends BoardGame = LudoGame> {
   readonly pid = uid(8);
   readonly joinedAt = Date.now();
   readonly code: string;
@@ -86,7 +89,8 @@ export class LudoTable {
   private claim: boolean;
   private mode: LudoMode;
   private seats: number;
-  private game: LudoGame | null = null;
+  private game: G | null = null;
+  private rules: BoardRules<G>;
   private deadline = 0;
   /** Local time of the last change to the game (the host times bots from it). */
   private changedAt = Date.now();
@@ -95,14 +99,15 @@ export class LudoTable {
   private listeners = new Set<() => void>();
   private offs: (() => void)[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
-  private snap: TableSnap;
+  private snap: TableSnap<G>;
   private v = 0;
   private destroyed = false;
   private rand: () => number;
   private heard: { pid: string; at: number } | null = null;
   private lastBeat = 0;
 
-  constructor(private opts: TableOptions) {
+  constructor(private opts: TableOptions<G>) {
+    this.rules = opts.rules ?? (LUDO_RULES as unknown as BoardRules<G>);
     this.code = opts.code;
     this.ch = opts.channel;
     this.ready = !!opts.host || !!opts.solo;
@@ -200,8 +205,8 @@ export class LudoTable {
       g.seats.forEach((s, i) => {
         if (!s.userId) return;
         const back = present.find((p) => p.userId === s.userId);
-        if (!back && !s.bot) g = setBot(g, i, true);
-        else if (back && (s.bot || s.pid !== back.pid)) g = setBot(g, i, false, back.pid);
+        if (!back && !s.bot) g = this.rules.setBot(g, i, true);
+        else if (back && (s.bot || s.pid !== back.pid)) g = this.rules.setBot(g, i, false, back.pid);
       });
       if (g !== this.game) this.setGame(g);
     }
@@ -221,7 +226,7 @@ export class LudoTable {
     this.listeners.forEach((cb) => cb());
   }
 
-  private build(): TableSnap {
+  private build(): TableSnap<G> {
     const players = this.players();
     const hostPid = this.hostPid(players);
     return {
@@ -251,7 +256,7 @@ export class LudoTable {
     });
   }
 
-  private onState(p: { from: string; mode: LudoMode; seats: number; game: LudoGame | null; left: number }) {
+  private onState(p: { from: string; mode: LudoMode; seats: number; game: G | null; left: number }) {
     if (p.from === this.pid) return;
     if (this.claim) {
       // Two hosts at once (after a hand-over): the one listed first keeps the table.
@@ -275,7 +280,7 @@ export class LudoTable {
     this.update();
   }
 
-  private setGame(g: LudoGame) {
+  private setGame(g: G) {
     const turnChanged = !this.game || this.game.turn !== g.turn || this.game.phase !== g.phase || this.game.id !== g.id;
     this.game = g;
     this.changedAt = Date.now();
@@ -316,7 +321,7 @@ export class LudoTable {
       const b = bots[i - humans.length];
       return { pid: b.pid, userId: null, name: b.name, avatar: b.avatar, color, bot: true };
     });
-    this.setGame(newLudoGame(uid(10), this.mode, seats));
+    this.setGame(this.rules.newGame(uid(10), this.mode, seats));
   }
 
   /** After a game: back to the table so the host can start another. */
@@ -369,12 +374,12 @@ export class LudoTable {
     const seat = g.seats[g.turn];
     if (seat.pid !== pid || seat.bot) return;
     if (kind === 'roll' && g.phase === 'roll') this.doRoll();
-    else if (kind === 'move' && g.phase === 'move' && typeof token === 'number') this.setGame(moveToken(g, token));
+    else if (kind === 'move' && g.phase === 'move' && typeof token === 'number') this.setGame(this.rules.move(g, token));
   }
 
   private doRoll() {
     if (!this.game) return;
-    this.setGame(rollDice(this.game, 1 + Math.floor(this.rand() * 6)));
+    this.setGame(this.rules.roll(this.game, 1 + Math.floor(this.rand() * 6)));
   }
 
   private tick() {
@@ -393,10 +398,12 @@ export class LudoTable {
     const now = Date.now();
     const since = now - this.changedAt;
     if (seat.bot) {
-      if (g.phase === 'roll' && since >= BOT_ROLL_MS) this.doRoll();
-      else if (g.phase === 'move' && since >= BOT_MOVE_MS) {
-        this.setGame(moveToken(g, botPick(g, this.rand)));
-        if (this.rand() < 0.5 && this.game?.last?.captured.length) this.botEmote(seat.pid, ['😎', '😂', 'GG']);
+      if (g.phase === 'roll' && since >= (this.rules.rollDelay?.(g) ?? BOT_ROLL_MS)) {
+        this.doRoll();
+        if (this.rand() < 0.35 && this.game && this.rules.cheer?.(this.game)) this.botEmote(seat.pid, ['😎', '😂', '👍']);
+      } else if (g.phase === 'move' && since >= BOT_MOVE_MS) {
+        this.setGame(this.rules.move(g, this.rules.botPick(g, this.rand)));
+        if (this.rand() < 0.5 && this.game && this.rules.cheer?.(this.game)) this.botEmote(seat.pid, ['😎', '😂', 'GG']);
       }
       return;
     }
@@ -404,7 +411,7 @@ export class LudoTable {
       // Only one real choice: move it for them.
       const spots = new Set(g.movable.map((t) => g.tokens[g.turn][t]));
       if (spots.size === 1 && since >= AUTO_MOVE_MS) {
-        this.setGame(moveToken(g, g.movable[0]));
+        this.setGame(this.rules.move(g, g.movable[0]));
         return;
       }
     }
@@ -412,7 +419,7 @@ export class LudoTable {
     if (now >= this.deadline && g.seats.filter((x) => x.userId).length >= 2) {
       // Out of time: the computer plays this turn for them.
       if (g.phase === 'roll') this.doRoll();
-      else this.setGame(moveToken(g, botPick(g, this.rand)));
+      else this.setGame(this.rules.move(g, this.rules.botPick(g, this.rand)));
     }
   }
 
