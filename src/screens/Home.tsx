@@ -25,6 +25,7 @@ import { AvatarIcon, GameCard, Row } from "../ui/common";
 import { DailyPanel, TopPlayers } from "../ui/Progress";
 import { MiniBoard } from "./LudoMini";
 import { CarromMini, SnakesMini } from "./BoardMinis";
+import { LeagueStrip } from "./League";
 import { PassStrip } from "./Pass";
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
@@ -325,7 +326,10 @@ export default function Home({ me }: { me: Profile }) {
 
       <div className="home-today">
         <DailyPanel compact />
-        <PassStrip />
+        <div className="home-strips">
+          <LeagueStrip />
+          <PassStrip />
+        </div>
       </div>
 
       <section className="for-you">

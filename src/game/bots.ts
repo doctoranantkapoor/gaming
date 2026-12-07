@@ -9,14 +9,14 @@ import { blockAt, isSolid, onHill, safeSpot, spawnAt, spawnBody, stepBody, type 
 import type { NavGraph } from './nav';
 import { B, PAD_LETTERS, isSolidChar, type GameDef } from './types';
 
-const NAMES = ['Zara', 'Kito', 'Rex', 'Milo', 'Nova', 'Pip', 'Luna', 'Taz', 'Juno', 'Bolt', 'Remy', 'Skye', 'Ozzy', 'Fern'];
+export const BOT_NAMES = ['Zara', 'Kito', 'Rex', 'Milo', 'Nova', 'Pip', 'Luna', 'Taz', 'Juno', 'Bolt', 'Remy', 'Skye', 'Ozzy', 'Fern', 'Aarav', 'Anya', 'Kabir', 'Riya', 'Veer', 'Tara', 'Kai', 'Leo', 'Ivy', 'Max'];
 
 export function isBot(pid: string) {
   return pid.startsWith('bot-');
 }
 
 export function makeBotProfiles(n: number): { pid: string; name: string; avatar: Avatar }[] {
-  const names = [...NAMES].sort(() => Math.random() - 0.5);
+  const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
   // The 🤖 tells everyone it's a computer player, never a real person.
   return Array.from({ length: n }, (_, i) => ({ pid: `bot-${i + 1}`, name: `${names[i % names.length]} 🤖`, avatar: randomAvatar('human') }));
 }

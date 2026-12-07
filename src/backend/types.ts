@@ -3,6 +3,7 @@ import type { CategoryId, GameDef } from '../game/types';
 import type { DailyDeal, GemPack, PlusPlan, ShopItem, Wallet } from '../game/shop';
 import type { BoardRow, Progress, RoundReport, RoundReward } from '../game/progress';
 import type { PassClaim, SeasonPass } from '../game/pass';
+import type { LeagueBoard } from '../game/league';
 
 export interface Profile {
   id: string;
@@ -166,6 +167,8 @@ export interface Backend {
 
   /* Forge Pass (monthly season pass) */
   myPass(): Promise<SeasonPass>;
+  /** This week's league group and how last week went. */
+  myLeague(): Promise<LeagueBoard>;
   buyPremiumPass(): Promise<{ pass: SeasonPass; wallet: Wallet }>;
   buyPassTier(): Promise<{ pass: SeasonPass; wallet: Wallet }>;
   /** Claim one reward, or everything available when tier is null. */

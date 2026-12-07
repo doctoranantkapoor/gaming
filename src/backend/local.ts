@@ -1,6 +1,7 @@
 import type { GameDef } from '../game/types';
 import { DAILY_GEMS, GEM_PACKS, MAX_ROUNDS_REWARDED, PLUS_PLANS, ROUND_GEMS, SHOP_ITEMS, STARTING_GEMS, localDailyDeal, rollWheel, type Wallet } from '../game/shop';
 import { applyRound, claimLocalQuest, emptyLocalProgress, levelOf, rollDay, toProgress, type BoardRow, type LocalProgress, type RoundReport } from '../game/progress';
+import { GROUP_SIZE, leagueWeek, offlineRows, rollLocalLeague, weekEnd, type LeagueBoard, type LocalLeague } from '../game/league';
 import { PASS_PRICE, PASS_TIERS, PASS_TIER_PRICE, PASS_TIER_XP, claimLocal, freshLocalPass, toSeasonPass, type LocalPass } from '../game/pass';
 import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PlayerMatch, PresenceEntry, Profile, RealtimeChannel, ReportReason, ReportResult } from './types';
 
@@ -234,6 +235,7 @@ const K = {
   pass: 'pf:pass',
   blocks: 'pf:blocks',
   reports: 'pf:reports',
+  league: 'pf:league',
 };
 
 interface LW {
@@ -828,6 +830,34 @@ export class LocalBackend implements Backend {
     const { all, p } = this.passRec();
     p.xp += xp;
     this.write(K.pass, all);
+    // XP also counts for this week's league.
+    const lg = this.leagueRec();
+    lg.l.xp += xp;
+    this.write(K.league, lg.all);
+  }
+
+  /** This player's offline league, moved on to this week (prizes from last week go to the wallet). */
+  private leagueRec() {
+    const me = this.me();
+    const all = this.read(K.league, {} as Record<string, LocalLeague>);
+    const { league, gems } = rollLocalLeague(all[me.id]);
+    all[me.id] = league;
+    if (gems > 0) {
+      const { all: wAll, w } = this.myWallet();
+      w.gems += gems;
+      this.write(K.wallets, wAll);
+    }
+    this.write(K.league, all);
+    return { all, l: league };
+  }
+
+  async myLeague(): Promise<LeagueBoard> {
+    const { l } = this.leagueRec();
+    const me = this.me();
+    const week = leagueWeek();
+    const rows = l.xp > 0 ? offlineRows(week, l.tier, l.xp) : [];
+    for (const r of rows) if (r.me) Object.assign(r, { userId: me.id, name: me.name, avatar: me.avatar });
+    return { week, endsAt: new Date(weekEnd(week)).toISOString(), tier: l.tier, joined: l.xp > 0, rows: rows.slice(0, GROUP_SIZE), promote: 5, demote: 5, last: l.last };
   }
 
   async myPass() {

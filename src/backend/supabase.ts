@@ -3,6 +3,7 @@ import type { GameDef } from '../game/types';
 import type { DailyDeal, GemPack, ShopItem, Wallet } from '../game/shop';
 import type { BoardRow, Progress, RoundReport, RoundReward } from '../game/progress';
 import type { PassClaim, SeasonPass } from '../game/pass';
+import type { LeagueBoard } from '../game/league';
 import type { Backend, FriendRelation, FriendRequest, FriendRequestResult, NewProfile, PresenceEntry, Profile, RealtimeChannel, ReportReason, ReportResult } from './types';
 
 /**
@@ -569,6 +570,10 @@ export class SupabaseBackend implements Backend {
   }
 
   /* ---------- Forge Pass ---------- */
+
+  async myLeague() {
+    return await this.rpc<LeagueBoard>('league_board', {});
+  }
 
   async myPass() {
     return await this.rpc<SeasonPass>('my_pass', {});

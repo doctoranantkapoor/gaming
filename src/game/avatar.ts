@@ -122,9 +122,9 @@ export const HATS: { id: HatId; name: string }[] = [
   { id: 'star', name: 'Star halo' },
 ];
 
-export function randomAvatar(style: 'blob' | 'human' = 'human', gender?: Gender): Avatar {
-  const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
-  const g = gender ?? (Math.random() < 0.5 ? 'boy' : 'girl');
+export function randomAvatar(style: 'blob' | 'human' = 'human', gender?: Gender, rand: () => number = Math.random): Avatar {
+  const pick = <T,>(a: T[]) => a[Math.floor(rand() * a.length)];
+  const g = gender ?? (rand() < 0.5 ? 'boy' : 'girl');
   return {
     style,
     figure: g,
@@ -137,7 +137,7 @@ export function randomAvatar(style: 'blob' | 'human' = 'human', gender?: Gender)
     skin: pick(SKIN_TONES),
     hair: g === 'girl' ? pick(['long', 'ponytail', 'bun', 'afro'] as HairId[]) : pick(['short', 'spiky', 'afro'] as HairId[]),
     hairColor: pick(HAIR_COLORS),
-    sleeves: Math.random() < 0.5 ? 'short' : 'long',
+    sleeves: rand() < 0.5 ? 'short' : 'long',
     pants: pick(PANTS_COLORS),
     shoes: pick(['#f1f3f5', '#1d1d1d', '#ef476f', '#3a86ff', '#ffd166']),
     build: 'normal',
