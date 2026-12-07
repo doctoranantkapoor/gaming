@@ -58,6 +58,8 @@ export interface SportDef {
   how: string[];
   /** Can two people take turns on one device? */
   friend: boolean;
+  /** A one-player game (puzzle, patience): no opponent, Easy/Hard is the difficulty. */
+  solo?: boolean;
   /** Height / width of the play area. */
   aspect: number;
   run(ctx: SportCtx): () => void;

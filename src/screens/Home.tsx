@@ -28,6 +28,7 @@ import { CarromMini, SnakesMini } from "./BoardMinis";
 import { LeagueStrip } from "./League";
 import { PassStrip } from "./Pass";
 import { SPORT_LIST, sportMeta, type SportMeta } from "../game/sports/list";
+import { CLASSIC_LIST, classicMeta } from "../game/classics/list";
 
 const ALL_CATS = [...CATEGORIES, STORY_CATEGORY];
 const catInfo = (id: CategoryId) => ALL_CATS.find((c) => c.id === id)!;
@@ -265,6 +266,10 @@ export default function Home({ me }: { me: Profile }) {
               const sp = sportMeta(r.id.slice(6));
               return sp ? <SportCard key={r.id} s={sp} /> : null;
             }
+            if (r.id.startsWith("classic-")) {
+              const cl = classicMeta(r.id.slice(8));
+              return cl ? <SportCard key={r.id} s={cl} hub="/classics" chip="🎲 Classics" /> : null;
+            }
             const g = everything.find((x) => x.id === r.id);
             return g ? card(g) : null;
           })}
@@ -340,6 +345,19 @@ export default function Home({ me }: { me: Profile }) {
         <CricketCard />
         {SPORT_LIST.map((sp) => (
           <SportCard key={sp.id} s={sp} />
+        ))}
+      </Row>
+
+      <Row
+        title="🎲 Classics"
+        action={
+          <button className="btn small" onClick={() => nav("/classics")}>
+            All classics →
+          </button>
+        }
+      >
+        {CLASSIC_LIST.map((cl) => (
+          <SportCard key={cl.id} s={cl} hub="/classics" chip="🎲 Classics" />
         ))}
       </Row>
 
@@ -522,12 +540,12 @@ function CricketCard() {
   );
 }
 
-function SportCard({ s }: { s: SportMeta }) {
+function SportCard({ s, hub = "/sports", chip = "🏟️ Sports" }: { s: SportMeta; hub?: string; chip?: string }) {
   return (
-    <button className="game-card special-card sport" onClick={() => nav(`/sports/${s.id}`)}>
+    <button className="game-card special-card sport" onClick={() => nav(`${hub}/${s.id}`)}>
       <div className="thumb-wrap special-thumb" style={{ background: `linear-gradient(135deg, ${s.colors[0]}, ${s.colors[1]})` }}>
         <span className="sport-card-icon">{s.icon}</span>
-        <span className="mode-chip">🏟️ Sports</span>
+        <span className="mode-chip">{chip}</span>
       </div>
       <div className="game-card-body">
         <div className="game-title">{s.name}</div>
