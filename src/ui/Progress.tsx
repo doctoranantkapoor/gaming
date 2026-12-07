@@ -212,9 +212,8 @@ export function ReportRewards({ id, report }: { id: string | null; report: Round
     if (!id || !rep || rewarded.has(id)) return;
     rewarded.add(id);
     void (async () => {
-      const w0 = await backend.wallet().catch(() => null);
-      const before = await backend.myProgress().catch(() => null);
-      const pass0 = await backend.myPass().catch(() => null);
+      // Read "before" values together (one wait instead of three), then record the round.
+      const [w0, before, pass0] = await Promise.all([backend.wallet().catch(() => null), backend.myProgress().catch(() => null), backend.myPass().catch(() => null)]);
       const w1 = await backend.rewardRound().catch(() => null);
       const roundGems = w0 && w1 ? Math.max(0, w1.gems - w0.gems) : 0;
       const reward = await backend.recordRound(rep).catch(() => null);
