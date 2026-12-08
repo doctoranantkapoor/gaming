@@ -4,6 +4,7 @@ import { chessApply, chessBot, chessInit, chessResult, fromFen, inCheck, legal, 
 import { c4Apply, c4Bot, COLS, fourAt, ROWS, type C4 } from './connect4';
 import { boxesOf, dotsApply, dotsBot, dotsInit, hLine, LINES, vLine } from './dots';
 import { mancalaApply, mancalaBot, mancalaInit, mOver } from './mancala';
+import { FOOT, judge, POCKETS, poolBot, R, rack, simulate, targets, type Ball, type PoolState } from './pool';
 import { memApply, memBot, memInit } from './memory';
 import { count, legalMoves, reversiApply, reversiBot, reversiInit, reversiOver } from './reversi';
 import { FLEET, placeFleet, S, seaApply, seaBot, seaInit } from './seabattle';
@@ -301,5 +302,58 @@ describe('solitaire', () => {
       if (won(s)) solved++;
     }
     expect(solved).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('8-ball pool', () => {
+  const state = (balls: Ball[]): PoolState => ({ balls, turn: 0, groups: [null, null], winner: null, why: '' });
+  const ball = (n: number, x: number, y: number): Ball => ({ n, x, y, vx: 0, vy: 0, in: false });
+
+  it('racks 15 balls without overlaps, the 8 in the middle', () => {
+    const b = rack();
+    expect(b).toHaveLength(16);
+    expect(new Set(b.map((x) => x.n)).size).toBe(16);
+    for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) expect(Math.hypot(b[i].x - b[j].x, b[i].y - b[j].y)).toBeGreaterThan(2 * R - 0.01);
+    expect(b.find((x) => x.n === 8)!.x).toBeCloseTo(FOOT.x, 5);
+  });
+
+  it('a break shot moves the rack and everything stops', () => {
+    const { balls, ev } = simulate(rack(), -Math.PI / 2, 1);
+    expect(ev.first).not.toBeNull();
+    expect(balls.filter((b) => !b.in && Math.hypot(b.x - FOOT.x, b.y - FOOT.y) > 60).length).toBeGreaterThan(3);
+  });
+
+  it('rules: first pot sets groups, scratch is a foul, early 8 loses', () => {
+    const s = state([ball(0, 180, 470), ball(3, 100, 300), ball(12, 250, 300), ball(8, 180, 200)]);
+    const before = { ...s, balls: s.balls.map((b) => ({ ...b })) };
+    const v = judge(s, { first: 3, pots: [3], rails: 0 }, before);
+    expect(s.groups).toEqual(['solids', 'stripes']);
+    expect(v.again).toBe(true);
+    const s2 = { ...s, groups: [...s.groups] as PoolState['groups'] };
+    const v2 = judge(s2, { first: 3, pots: [0], rails: 0 }, s);
+    expect(v2.foul).toBeTruthy();
+    expect(s2.turn).toBe(1);
+    expect(s2.balls[0].in).toBe(false);
+    const s3 = { ...s, groups: [...s.groups] as PoolState['groups'] };
+    judge(s3, { first: 3, pots: [8], rails: 0 }, s);
+    expect(s3.winner).toBe(1);
+    expect(targets(s, 0)).toEqual([3]);
+  });
+
+  it('the hard computer pots a simple shot', () => {
+    let ok = 0;
+    for (let k = 0; k < 6; k++) {
+      // A solid ball on the line to the top-left pocket.
+      const bx = 110;
+      const by = 190;
+      const ux = bx - POCKETS[0].x;
+      const uy = by - POCKETS[0].y;
+      const L = Math.hypot(ux, uy);
+      const s = state([ball(0, bx + (ux / L) * 160, by + (uy / L) * 160), ball(2, bx, by), ball(10, 300, 500), ball(8, 300, 100)]);
+      s.groups = ['solids', 'stripes'];
+      const shot = poolBot(s, 'hard');
+      if (simulate(s.balls, shot.angle, shot.power).ev.pots.includes(2)) ok++;
+    }
+    expect(ok).toBeGreaterThanOrEqual(5);
   });
 });
