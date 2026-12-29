@@ -146,6 +146,43 @@ export function onPointer(
   };
 }
 
+/** Several fingers at once (each finger keeps its own id), in logical units. */
+export function onPointers(
+  canvas: HTMLCanvasElement,
+  W: number,
+  h: { down?: (id: number, p: Pointer) => void; move?: (id: number, p: Pointer) => void; up?: (id: number, p: Pointer) => void },
+): () => void {
+  const live = new Set<number>();
+  const at = (e: PointerEvent): Pointer => {
+    const r = canvas.getBoundingClientRect();
+    const k = W / r.width;
+    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k, t: performance.now() / 1000 };
+  };
+  const down = (e: PointerEvent) => {
+    live.add(e.pointerId);
+    canvas.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+    h.down?.(e.pointerId, at(e));
+  };
+  const move = (e: PointerEvent) => {
+    if (live.has(e.pointerId)) h.move?.(e.pointerId, at(e));
+  };
+  const up = (e: PointerEvent) => {
+    if (!live.delete(e.pointerId)) return;
+    h.up?.(e.pointerId, at(e));
+  };
+  canvas.addEventListener('pointerdown', down);
+  canvas.addEventListener('pointermove', move);
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  return () => {
+    canvas.removeEventListener('pointerdown', down);
+    canvas.removeEventListener('pointermove', move);
+    canvas.removeEventListener('pointerup', up);
+    canvas.removeEventListener('pointercancel', up);
+  };
+}
+
 /** Calls step(dt) every frame (dt in seconds, capped) until stopped. */
 export function startLoop(step: (dt: number, now: number) => void): () => void {
   let raf = 0;
