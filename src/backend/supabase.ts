@@ -89,10 +89,18 @@ class SupabaseChannel implements RealtimeChannel {
       setTimeout(finish, 8000); // don't hang the UI if the network is slow
       this.ch.subscribe((status) => {
         if (status === 'SUBSCRIBED') {
+          // Also after every automatic re-join (bad network, phone woke up): the server forgot who
+          // was here, so tell it again — otherwise friends stop seeing each other.
           this.subscribed = true;
-          if (this.pendingTrack) void this.ch.track(this.pendingTrack);
+          const state = this.pendingTrack ?? this.mine;
           this.pendingTrack = null;
+          if (state) void this.ch.track(state);
+          this.presenceCbs.forEach((cb) => cb());
           finish();
+        } else {
+          // CHANNEL_ERROR / TIMED_OUT / CLOSED: realtime keeps retrying by itself. Don't send meanwhile
+          // (sending while not joined goes over slow HTTP instead).
+          this.subscribed = false;
         }
       });
     });
@@ -157,6 +165,18 @@ export class SupabaseBackend implements Backend {
       auth: { persistSession: false, autoRefreshToken: false },
       realtime: { params: { eventsPerSecond: 40 } },
     });
+    // A phone that slept or changed network may hold a dead connection for half a minute before
+    // noticing. Check it right away when the app comes back, so rooms and presence recover fast.
+    const wake = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const rt = this.sb.realtime;
+      if (!rt.isConnected()) rt.connect();
+      else void rt.sendHeartbeat().catch(() => {});
+    };
+    if (typeof window !== 'undefined') {
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('online', wake);
+    }
     // Refresh the cached profile in the background so name/avatar stay current.
     const acc = this.account();
     if (acc)

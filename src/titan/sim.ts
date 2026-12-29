@@ -6,7 +6,7 @@
  * Pure game rules, no drawing: the same code runs the match on a phone, in tests and (later) on the
  * host of an online match.
  */
-import { KINDS, NO_LAND, SEA_R, deckAt, dirToLocal, groundAt, moveTitans, rng, titanLift, toLocal, toWorld, type Titan, makeTitans } from './world';
+import { KINDS, NO_LAND, SEA_R, deckAt, dirToLocal, groundAt, moveTitans, rng, titanLift, toLocal, toWorld, wrapAngle, type Titan, makeTitans } from './world';
 import type { Avatar } from '../game/avatar';
 
 /* ---------------- weapons ---------------- */
@@ -95,6 +95,8 @@ export interface Player {
   bot: boolean;
   /** 0..1, how good a bot is. */
   skill: number;
+  /** Squad (-1 = on your own). */
+  team: number;
   x: number;
   y: number;
   z: number;
@@ -173,7 +175,7 @@ export interface Rocket {
   life: number;
 }
 
-export type KoHow = 'shot' | 'boom' | 'sea';
+export type KoHow = 'shot' | 'boom' | 'sea' | 'left';
 
 export type Ev =
   | { t: 'shot'; p: number; w: WeaponId; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; hit: 0 | 1 | 2 }
@@ -192,6 +194,34 @@ export type Ev =
   | { t: 'heal'; p: number; item: 'med' | 'juice' }
   | { t: 'win'; p: number };
 
+/**
+ * Online play: what one device tells the others. Each device runs its own player (and the host also
+ * runs the computer players and the Titans); these messages keep everyone's copy of the match in step.
+ */
+export type Net =
+  | { k: 'shot'; p: number; w: WeaponId; a: number[]; hit: 0 | 1 | 2; r?: number[] }
+  | { k: 'hit'; p: number; by: number; dmg: number; head: boolean; how: KoHow; w: WeaponId | null }
+  | { k: 'ko'; p: number; by: number; how: KoHow; w: WeaponId | null }
+  | { k: 'boom'; x: number; y: number; z: number; by: number; r: number }
+  | { k: 'crate'; id: number; by: number }
+  | { k: 'take'; id: number }
+  | { k: 'drop'; l: Loot }
+  | { k: 'win'; p: number };
+
+/** Where the host says a Titan is (online, on the other devices). */
+export interface TitanNet {
+  x: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  /** Turning speed (radians a second). */
+  w: number;
+  sink: number;
+  /** Match time of the message. */
+  at: number;
+}
+
 /* ---------------- the match ---------------- */
 
 export interface Entrant {
@@ -199,6 +229,8 @@ export interface Entrant {
   avatar: Avatar;
   bot: boolean;
   skill?: number;
+  /** Squad number: squad mates can't hurt each other and win together. */
+  team?: number;
 }
 
 /** Seconds to choose where to drop. */
@@ -225,8 +257,20 @@ export class Match {
   /** Titans in the order they dive. */
   readonly diveOrder: number[];
   kingSinking = false;
+  /** Online: which players this device runs. The others move by messages from their own device. */
+  readonly owned: boolean[] = [];
+  /** This device runs the world: the Titans, the computer players and who wins. */
+  auth = true;
+  online = false;
+  /** Messages for the other devices (online only). */
+  net: Net[] = [];
+  /** Online, not the host: the Titans as the host last saw them. */
+  titanNet: (TitanNet | null)[] = [];
   private R: () => number;
   private nextId = 1;
+  /** Ids for loot and rockets made on this device (each device has its own range online). */
+  private idBase = 2_000_000;
+  private idN = 0;
   private bot: Bot | null;
 
   constructor(opts: { seed: number; entrants: Entrant[]; bot?: Bot }) {
@@ -244,6 +288,49 @@ export class Match {
     for (const t of this.titans)
       for (const c of t.deck.crates) this.crates.push({ id: this.nextId++, titan: t.i, x: c.x, z: c.z, y: c.y, open: false, what: this.rollCrate() });
     opts.entrants.forEach((e, i) => this.players.push(this.makePlayer(i, e)));
+    this.players.forEach(() => this.owned.push(true));
+    this.titanNet = this.titans.map(() => null);
+  }
+
+  /**
+   * Play online. `me` is your player; `slot` is your place in the squad (0 = first). The host also
+   * runs the computer players and the Titans.
+   */
+  goOnline(me: number, slot: number, host: boolean) {
+    this.online = true;
+    this.auth = host;
+    this.idBase = 2_000_000 + slot * 250_000;
+    this.players.forEach((p, i) => (this.owned[i] = i === me || (host && p.bot)));
+  }
+
+  /** The host left: this device takes over the computer players and the Titans. */
+  takeOver() {
+    this.auth = true;
+    for (const p of this.players) {
+      if (!p.bot || this.owned[p.id]) continue;
+      this.owned[p.id] = true;
+      // We only saw the blaster in their hands: give them full ammo for it.
+      const w = p.slots[p.cur] ?? 'zapper';
+      p.slots = ['zapper', w === 'zapper' ? null : w, null];
+      p.cur = w === 'zapper' ? 0 : 1;
+      p.mag = [WEAPONS.zapper.mag, w === 'zapper' ? 0 : WEAPONS[w].mag, 0];
+      p.spare = [Infinity, w === 'zapper' ? 0 : WEAPONS[w].ammo, 0];
+      p.fireCd = p.reloadT = 0;
+      p.brain = undefined;
+      p.cmd = { ...IDLE, yaw: p.yaw };
+    }
+  }
+
+  /** A player's device left the match (only the host calls this). */
+  forfeit(id: number) {
+    const q = this.players[id];
+    if (!q?.alive) return;
+    this.owned[id] = true;
+    this.knockOut(q, -1, 'left', null);
+  }
+
+  private newId(): number {
+    return this.idBase + this.idN++;
   }
 
   private rollCrate(): What[] {
@@ -282,6 +369,7 @@ export class Match {
       avatar: e.avatar,
       bot: e.bot,
       skill: e.skill ?? 0.5,
+      team: e.team ?? -1,
       x: 0,
       y: 120,
       z: 0,
@@ -321,6 +409,11 @@ export class Match {
 
   alive(): Player[] {
     return this.players.filter((p) => p.alive);
+  }
+  /** Squad mates (can't hurt each other). */
+  mates(a: number, b: number): boolean {
+    const ta = this.players[a]?.team ?? -1;
+    return ta >= 0 && a !== b && ta === this.players[b]?.team;
   }
   crateWorld(c: Crate): { x: number; y: number; z: number } {
     const t = this.titans[c.titan];
@@ -379,19 +472,21 @@ export class Match {
   step(dt: number) {
     if (this.phase === 'over') {
       this.time += dt;
-      moveTitans(this.titans, dt, this.time, this.R);
+      if (this.auth) moveTitans(this.titans, dt, this.time, this.R);
+      else this.driftTitans(dt);
+      this.stepRockets(dt);
       return;
     }
     this.time += dt;
     if (this.phase === 'pick' && this.time >= PICK) this.startDrop();
     this.stepTitans(dt);
     if (this.phase !== 'play') return;
-    if (this.bot) for (const p of this.players) if (p.alive && p.bot) this.bot(this, p, dt);
-    for (const p of this.players) if (p.alive) this.stepPlayer(p, dt);
+    if (this.bot) for (const p of this.players) if (p.alive && p.bot && this.owned[p.id]) this.bot(this, p, dt);
+    for (const p of this.players) if (p.alive && this.owned[p.id]) this.stepPlayer(p, dt);
     this.separate();
     this.stepRockets(dt);
     this.pickups();
-    this.checkEnd();
+    if (this.auth) this.checkEnd();
   }
 
   private startDrop() {
@@ -419,7 +514,8 @@ export class Match {
         carried.push({ p, t, x: l.x, z: l.z });
       }
     const yaws = this.titans.map((t) => t.yaw);
-    moveTitans(this.titans, dt, this.time, this.R);
+    if (this.auth) moveTitans(this.titans, dt, this.time, this.R);
+    else this.driftTitans(dt);
     for (const c of carried) {
       const w = toWorld(c.t, c.x, c.z);
       c.p.x = w.x;
@@ -448,6 +544,34 @@ export class Match {
         }
         t.sink += KING_SINK_SPEED * dt;
       }
+    }
+  }
+
+  /** Online, not the host: keep the Titans moving smoothly and gently pull them to where the host says. */
+  private driftTitans(dt: number) {
+    for (const t of this.titans) {
+      const n = this.titanNet[t.i];
+      if (!n || t.phase === 'gone') continue;
+      t.vx = n.vx;
+      t.vz = n.vz;
+      t.x += n.vx * dt;
+      t.z += n.vz * dt;
+      t.yaw = wrapAngle(t.yaw + n.w * dt);
+      const ahead = Math.max(0, Math.min(1, this.time - n.at));
+      const ex = n.x + n.vx * ahead - t.x;
+      const ez = n.z + n.vz * ahead - t.z;
+      const ey = wrapAngle(n.yaw + n.w * ahead - t.yaw);
+      if (Math.hypot(ex, ez) > 12) {
+        t.x += ex;
+        t.z += ez;
+        t.yaw = wrapAngle(t.yaw + ey);
+      } else {
+        const k = Math.min(1, dt * 2.5);
+        t.x += ex * k;
+        t.z += ez * k;
+        t.yaw = wrapAngle(t.yaw + ey * k);
+      }
+      if (Math.abs(n.sink - t.sink) > 0.4) t.sink += (n.sink - t.sink) * Math.min(1, dt * 2);
     }
   }
 
@@ -708,11 +832,17 @@ export class Match {
         const dz = b.z - a.z;
         const d = Math.hypot(dx, dz);
         if (d < BODY_R * 2 && d > 1e-6) {
-          const push = (BODY_R * 2 - d) / 2;
-          a.x -= (dx / d) * push;
-          a.z -= (dz / d) * push;
-          b.x += (dx / d) * push;
-          b.z += (dz / d) * push;
+          // Only move players this device runs (the others are moved by their own device).
+          const oa = this.owned[a.id];
+          const ob = this.owned[b.id];
+          if (!oa && !ob) continue;
+          const push = BODY_R * 2 - d;
+          const ka = oa ? (ob ? 0.5 : 1) : 0;
+          const kb = ob ? (oa ? 0.5 : 1) : 0;
+          a.x -= (dx / d) * push * ka;
+          a.z -= (dz / d) * push * ka;
+          b.x += (dx / d) * push * kb;
+          b.z += (dz / d) * push * kb;
         }
       }
     }
@@ -809,15 +939,20 @@ export class Match {
     if (p.mode !== 'walk' && p.mode !== 'swim') spread *= 1.6;
     if (p.cmd.zoom) spread *= w.scope ? 0.04 : 0.6;
     if (w.rocket) {
-      this.rockets.push({ id: this.nextId++, by: p.id, x: eye.x + d.x * 0.9, y: eye.y + d.y * 0.9, z: eye.z + d.z * 0.9, vx: d.x * 48, vy: d.y * 48, vz: d.z * 48, life: 4 });
+      const r: Rocket = { id: this.newId(), by: p.id, x: eye.x + d.x * 0.9, y: eye.y + d.y * 0.9, z: eye.z + d.z * 0.9, vx: d.x * 48, vy: d.y * 48, vz: d.z * 48, life: 4 };
+      this.rockets.push(r);
       this.events.push({ t: 'shot', p: p.id, w: w.id, x0: eye.x, y0: eye.y, z0: eye.z, x1: eye.x + d.x * 3, y1: eye.y + d.y * 3, z1: eye.z + d.z * 3, hit: 0 });
+      if (this.online) this.net.push({ k: 'shot', p: p.id, w: w.id, a: [eye.x, eye.y, eye.z, eye.x + d.x * 3, eye.y + d.y * 3, eye.z + d.z * 3].map(r2), hit: 0, r: [r.id, r.x, r.y, r.z, r.vx, r.vy, r.vz].map(r2) });
     } else {
       for (let k = 0; k < w.pellets; k++) {
         const dir = jitter(d, spread, this.R);
         const hit = this.cast(eye, dir, w.range, p.id);
         const end = hit ?? { t: w.range, x: eye.x + dir.x * w.range, y: eye.y + dir.y * w.range, z: eye.z + dir.z * w.range, player: -1, head: false };
-        this.events.push({ t: 'shot', p: p.id, w: w.id, x0: eye.x, y0: eye.y, z0: eye.z, x1: end.x, y1: end.y, z1: end.z, hit: !hit ? 0 : hit.player >= 0 ? 2 : 1 });
-        if (hit && hit.player >= 0) {
+        const kind = !hit ? 0 : hit.player >= 0 ? 2 : 1;
+        this.events.push({ t: 'shot', p: p.id, w: w.id, x0: eye.x, y0: eye.y, z0: eye.z, x1: end.x, y1: end.y, z1: end.z, hit: kind });
+        // Tell the others (one tracer per shotgun blast is plenty).
+        if (this.online && k === 0) this.net.push({ k: 'shot', p: p.id, w: w.id, a: [eye.x, eye.y, eye.z, end.x, end.y, end.z].map(r2), hit: kind });
+        if (hit && hit.player >= 0 && !this.mates(p.id, hit.player)) {
           const far = hit.t > w.range * 0.6 ? 0.75 : 1;
           this.hurt(this.players[hit.player], w.dmg * far * (hit.head ? w.head : 1), p.id, hit.head, 'shot', w.id);
         }
@@ -921,6 +1056,16 @@ export class Match {
 
   hurt(q: Player, dmg: number, by: number, head: boolean, how: KoHow, w: WeaponId | null, quiet = false) {
     if (!q.alive || dmg <= 0) return;
+    if (!this.owned[q.id]) {
+      // Someone run by another device: tell it, and show the hit here straight away.
+      if (by >= 0 && by !== q.id && this.owned[by]) {
+        this.players[by].damage += dmg;
+        if (head) this.players[by].heads++;
+      }
+      if (!quiet) this.events.push({ t: 'hit', p: q.id, by, dmg: Math.round(dmg), head, shield: q.shield > 0 });
+      this.net.push({ k: 'hit', p: q.id, by, dmg: Math.round(dmg * 10) / 10, head, how, w });
+      return;
+    }
     let shield = false;
     if (how !== 'sea' && q.shield > 0) {
       const s = Math.min(q.shield, dmg);
@@ -931,8 +1076,10 @@ export class Match {
     q.hp -= dmg;
     if (by >= 0 && by !== q.id) {
       q.lastHitBy = by;
-      this.players[by].damage += dmg;
-      if (head) this.players[by].heads++;
+      if (this.owned[by]) {
+        this.players[by].damage += dmg;
+        if (head) this.players[by].heads++;
+      }
     }
     if (!quiet) this.events.push({ t: 'hit', p: q.id, by, dmg: Math.round(dmg + (shield ? 1 : 0)), head, shield });
     if (q.hp <= 0) this.knockOut(q, how === 'sea' ? q.lastHitBy : by, how, w);
@@ -943,8 +1090,9 @@ export class Match {
     q.hp = 0;
     q.using = null;
     q.place = this.alive().length + 1;
-    if (by >= 0 && by !== q.id) this.players[by].kos++;
+    if (by >= 0 && by !== q.id && this.owned[by]) this.players[by].kos++;
     this.events.push({ t: 'ko', p: q.id, by, how, w });
+    if (this.online) this.net.push({ k: 'ko', p: q.id, by, how, w });
     // Drop everything.
     const drops: What[] = [];
     for (let s = 1; s <= 2; s++) {
@@ -961,13 +1109,15 @@ export class Match {
 
   private dropLoot(x: number, z: number, what: What, from: number) {
     const g = groundAt(this.titans, x, z, this.time);
-    if (g.titan < 0 || g.h < SEA_Y) {
-      this.loot.push({ id: this.nextId++, titan: -1, x, z, y: SEA_Y, what, taken: false, from, fromUntil: this.time + 2 });
-      return;
+    let l: Loot;
+    if (g.titan < 0 || g.h < SEA_Y) l = { id: this.newId(), titan: -1, x, z, y: SEA_Y, what, taken: false, from, fromUntil: this.time + 2 };
+    else {
+      const t = this.titans[g.titan];
+      const p = toLocal(t, x, z);
+      l = { id: this.newId(), titan: g.titan, x: p.x, z: p.z, y: g.h - titanLift(t, this.time), what, taken: false, from, fromUntil: this.time + 2 };
     }
-    const t = this.titans[g.titan];
-    const l = toLocal(t, x, z);
-    this.loot.push({ id: this.nextId++, titan: g.titan, x: l.x, z: l.z, y: g.h - titanLift(t, this.time), what, taken: false, from, fromUntil: this.time + 2 });
+    this.loot.push(l);
+    if (this.online) this.net.push({ k: 'drop', l: { ...l, x: r2(l.x), y: r2(l.y), z: r2(l.z) } });
   }
 
   private stepRockets(dt: number) {
@@ -980,7 +1130,8 @@ export class Match {
       const hit = this.cast(r, dir, sp * dt, r.by);
       if (hit || r.life <= 0) {
         const at = hit ?? r;
-        this.explode(at.x, at.y, at.z, r.by);
+        // Someone else's rocket: their device says where it blew up.
+        if (this.owned[r.by]) this.explode(at.x, at.y, at.z, r.by, r.id);
         this.rockets.splice(i, 1);
         continue;
       }
@@ -990,11 +1141,13 @@ export class Match {
     }
   }
 
-  private explode(x: number, y: number, z: number, by: number) {
+  private explode(x: number, y: number, z: number, by: number, rid: number) {
     this.events.push({ t: 'boom', x, y, z });
+    if (this.online && this.owned[by]) this.net.push({ k: 'boom', x: r2(x), y: r2(y), z: r2(z), by, r: rid });
     const R = 4.8;
     for (const q of this.players) {
-      if (!q.alive || q.mode === 'wait') continue;
+      // Each device blasts only the players it runs.
+      if (!q.alive || q.mode === 'wait' || !this.owned[q.id]) continue;
       const d = Math.hypot(q.x - x, q.y + 0.9 - y, q.z - z);
       if (d > R) continue;
       const k = Math.pow(1 - d / R, 0.7);
@@ -1008,7 +1161,7 @@ export class Match {
         q.on = -1;
         q.vy = 7 * k;
       }
-      if (q.id === by) continue; // your own rocket only pushes you
+      if (q.id === by || this.mates(q.id, by)) continue; // your own (or a squad mate's) rocket only pushes you
       this.hurt(q, WEAPONS.boom.dmg * k, by, false, 'boom', 'boom');
     }
   }
@@ -1017,20 +1170,14 @@ export class Match {
 
   private pickups() {
     for (const p of this.players) {
-      if (!p.alive || (p.mode !== 'walk' && p.mode !== 'swim')) continue;
+      if (!p.alive || (p.mode !== 'walk' && p.mode !== 'swim') || !this.owned[p.id]) continue;
       for (const c of this.crates) {
         if (c.open || this.titans[c.titan].phase === 'gone') continue;
         const w = this.crateWorld(c);
         if (Math.abs(w.x - p.x) > 1.7 || Math.abs(w.z - p.z) > 1.7 || Math.abs(w.y - p.y) > 2) continue;
-        c.open = true;
         p.crates++;
-        this.events.push({ t: 'crate', id: c.id });
-        c.what.forEach((what, i) => {
-          const a = (i / c.what.length) * Math.PI * 2 + 0.5;
-          const t = this.titans[c.titan];
-          this.loot.push({ id: this.nextId++, titan: c.titan, x: c.x + Math.sin(a) * 0.6, z: c.z + Math.cos(a) * 0.6, y: c.y, what, taken: false, from: -1, fromUntil: 0 });
-          void t;
-        });
+        this.openCrate(c);
+        if (this.online) this.net.push({ k: 'crate', id: c.id, by: p.id });
       }
       for (const l of this.loot) {
         if (l.taken) continue;
@@ -1042,7 +1189,10 @@ export class Match {
         if (w.y < SEA_Y - 0.5) continue;
         if (Math.abs(w.x - p.x) > 1.5 || Math.abs(w.z - p.z) > 1.5 || Math.abs(w.y - p.y) > 2) continue;
         if (l.from === p.id && this.time < l.fromUntil) continue;
-        if (this.take(p, l.what, w)) l.taken = true;
+        if (this.take(p, l.what, w)) {
+          l.taken = true;
+          if (this.online) this.net.push({ k: 'take', id: l.id });
+        }
       }
     }
     // Forget taken loot now and then.
@@ -1051,6 +1201,16 @@ export class Match {
       this.loot.length = 0;
       this.loot.push(...keep);
     }
+  }
+
+  /** Open a crate: its loot spills out around it (the same loot, with the same ids, on every device). */
+  private openCrate(c: Crate) {
+    c.open = true;
+    this.events.push({ t: 'crate', id: c.id });
+    c.what.forEach((what, i) => {
+      const a = (i / c.what.length) * Math.PI * 2 + 0.5;
+      this.loot.push({ id: 1_000_000 + c.id * 8 + i, titan: c.titan, x: c.x + Math.sin(a) * 0.6, z: c.z + Math.cos(a) * 0.6, y: c.y, what, taken: false, from: -1, fromUntil: 0 });
+    });
   }
 
   /** Take something if it's useful. Returns true if it was taken. */
@@ -1109,12 +1269,78 @@ export class Match {
 
   private checkEnd() {
     const left = this.alive();
-    if (left.length > 1) return;
-    this.phase = 'over';
+    // Over when one player is left, or everyone left is in the same squad.
+    const team = left[0]?.team ?? -1;
+    if (left.length > 1 && !(team >= 0 && left.every((p) => p.team === team))) return;
     const w = left[0] ?? [...this.players].sort((a, b) => a.place - b.place)[0];
-    w.place = 1;
-    this.winner = w.id;
-    this.events.push({ t: 'win', p: w.id });
+    this.win(w.id);
+    if (this.online) this.net.push({ k: 'win', p: w.id });
+  }
+
+  private win(id: number) {
+    this.phase = 'over';
+    this.winner = id;
+    const w = this.players[id];
+    // The whole squad wins together (even if some were knocked out).
+    for (const p of this.players) if (p.id === id || (w.team >= 0 && p.team === w.team)) p.place = 1;
+    this.events.push({ t: 'win', p: id });
+  }
+
+  /** A message from another device. */
+  apply(e: Net) {
+    switch (e.k) {
+      case 'shot': {
+        const [x0, y0, z0, x1, y1, z1] = e.a;
+        if (!this.players[e.p] || this.owned[e.p]) return;
+        this.events.push({ t: 'shot', p: e.p, w: e.w, x0, y0, z0, x1, y1, z1, hit: e.hit });
+        if (e.r) {
+          const [id, x, y, z, vx, vy, vz] = e.r;
+          if (!this.rockets.some((r) => r.id === id)) this.rockets.push({ id, by: e.p, x, y, z, vx, vy, vz, life: 4 });
+        }
+        return;
+      }
+      case 'hit': {
+        const q = this.players[e.p];
+        // Only the device that runs this player changes their health.
+        if (q && this.owned[q.id] && this.players[e.by] !== undefined) this.hurt(q, e.dmg, e.by, e.head, e.how, e.w);
+        return;
+      }
+      case 'ko': {
+        const q = this.players[e.p];
+        if (!q || !q.alive || this.owned[q.id]) return;
+        q.alive = false;
+        q.hp = 0;
+        q.using = null;
+        q.place = this.alive().length + 1;
+        if (e.by >= 0 && e.by !== e.p && this.owned[e.by]) this.players[e.by].kos++;
+        this.events.push({ t: 'ko', p: e.p, by: e.by, how: e.how, w: e.w });
+        return;
+      }
+      case 'boom': {
+        const i = this.rockets.findIndex((r) => r.id === e.r);
+        if (i >= 0) this.rockets.splice(i, 1);
+        if (this.players[e.by]) this.explode(e.x, e.y, e.z, e.by, e.r);
+        return;
+      }
+      case 'crate': {
+        const c = this.crates.find((c) => c.id === e.id);
+        if (c && !c.open) this.openCrate(c);
+        return;
+      }
+      case 'take': {
+        const l = this.loot.find((l) => l.id === e.id);
+        if (l) l.taken = true;
+        return;
+      }
+      case 'drop':
+        if (!this.loot.some((l) => l.id === e.l.id)) this.loot.push({ ...e.l, fromUntil: this.time + 2 });
+        return;
+      case 'win': {
+        if (this.phase === 'over' || !this.players[e.p]) return;
+        this.win(e.p);
+        return;
+      }
+    }
   }
 
   /** Take the events since last time. */
@@ -1126,6 +1352,10 @@ export class Match {
 }
 
 /* ---------------- maths ---------------- */
+
+function r2(v: number) {
+  return Math.round(v * 100) / 100;
+}
 
 function jitter(d: { x: number; y: number; z: number }, s: number, R: () => number) {
   if (s <= 0) return d;

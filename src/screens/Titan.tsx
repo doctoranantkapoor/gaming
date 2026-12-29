@@ -1,9 +1,10 @@
 /**
  * The Titans game screen: the lobby, the match (3D view, HUD, phone and PC controls) and results.
  */
-import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as RPointerEvent } from 'react';
 import type { Profile } from '../backend/types';
-import { nav } from '../app';
+import { backend, nav, toast } from '../app';
+import { InviteModal } from '../ui/Invite';
 import { randomAvatar } from '../game/avatar';
 import type { RoundReport } from '../game/progress';
 import { sfx, startMusic, stopMusic } from '../game/sfx';
@@ -12,6 +13,8 @@ import { AvatarIcon } from '../ui/common';
 import { botThink } from '../titan/bots';
 import { BOT_NAMES, GAME_NAME, GAME_TAGLINE } from '../titan/brand';
 import { EYE, MAX_HP, MAX_SHIELD, Match, PICK, WEAPONS, type Entrant, type Ev, type Player, type WeaponId } from '../titan/sim';
+import { madeSquads, newSquad } from '../titan/squad';
+import { MAX_SQUAD, MatchNet, TitanParty, rosterEntrants, type PartySnap, type Roster } from '../titan/net';
 import { ShoulderCam, TitanView3D } from '../titan/view';
 import { KINDS, SEA_R, wrapAngle } from '../titan/world';
 
@@ -36,11 +39,19 @@ function saveSettings(s: Settings) {
   }
 }
 
-export default function Titan({ me }: { me: Profile }) {
+/** Computer players to fill a match up to 16. */
+function makeBots(n: number): Entrant[] {
+  const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
+  return Array.from({ length: n }, (_, i) => ({ name: names[i % names.length], avatar: randomAvatar('human'), bot: true, skill: 0.15 + Math.random() * 0.6 }));
+}
+
+
+export default function Titan({ me, code }: { me: Profile; code?: string }) {
   const [touch] = useState(() => matchMedia('(pointer: coarse)').matches);
   const [settings, setSettings] = useState(() => loadSettings(touch));
   const [game, setGame] = useState<number | null>(null);
   useEffect(() => saveSettings(settings), [settings]);
+  if (code) return <Squad key={code} code={code.toUpperCase()} me={me} touch={touch} settings={settings} />;
   if (game !== null)
     return <MatchScreen key={game} seed={game} me={me} touch={touch} settings={settings} onAgain={() => setGame(Math.floor(Math.random() * 1e9))} onExit={() => setGame(null)} />;
   return <Lobby me={me} touch={touch} settings={settings} setSettings={setSettings} onPlay={() => setGame(Math.floor(Math.random() * 1e9))} />;
@@ -69,6 +80,10 @@ function Lobby({ me, touch, settings, setSettings, onPlay }: { me: Profile; touc
           ▶ PLAY
         </button>
         <p className="tt-sub">{PLAYERS} players · last one standing wins</p>
+        <button className="tt-friends" onClick={newSquad}>
+          👥 PLAY WITH FRIENDS
+        </button>
+        <JoinBox />
         <ul className="tt-how">
           <li>🪂 Drop from the sky onto a giant Titan</li>
           <li>📦 Open crates for blasters, med kits and shields</li>
@@ -93,6 +108,164 @@ function Lobby({ me, touch, settings, setSettings, onPlay }: { me: Profile; touc
           ← Back
         </button>
       </div>
+    </div>
+  );
+}
+
+function JoinBox() {
+  const [code, setCode] = useState('');
+  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return (
+    <form
+      className="tt-join"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (clean.length >= 4) nav(`/titans/${clean}`);
+      }}
+    >
+      <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Friend's squad code" maxLength={8} autoCapitalize="characters" autoComplete="off" spellCheck={false} aria-label="Squad code" />
+      <button className="btn primary" disabled={clean.length < 4}>
+        Join
+      </button>
+    </form>
+  );
+}
+
+/* ---------------- squad (play with friends) ---------------- */
+
+interface Online {
+  party: TitanParty;
+  roster: Roster;
+  myId: number;
+}
+
+function Squad({ code, me, touch, settings }: { code: string; me: Profile; touch: boolean; settings: Settings }) {
+  const [party, setParty] = useState<TitanParty | null>(null);
+  useEffect(() => {
+    const p = new TitanParty({ code, me, channel: (t) => backend.channel(t), create: madeSquads.has(code) });
+    setParty(p);
+    void p.start();
+    return () => p.destroy();
+  }, [code]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!party) return null;
+  return <SquadIn key={party.pid} party={party} me={me} touch={touch} settings={settings} />;
+}
+
+function SquadIn({ party, me, touch, settings }: { party: TitanParty; me: Profile; touch: boolean; settings: Settings }) {
+  const snap = useSyncExternalStore(party.subscribe, party.getSnapshot);
+  // The match we went back to the squad from.
+  const [left, setLeft] = useState<string | null>(null);
+  const roster = snap.roster;
+  const myId = roster ? roster.humans.findIndex((h) => h.pid === party.pid) : -1;
+  if (roster && myId >= 0 && roster.mid !== left)
+    return (
+      <MatchScreen
+        key={roster.mid}
+        seed={roster.seed}
+        me={me}
+        touch={touch}
+        settings={settings}
+        online={{ party, roster, myId }}
+        onAgain={() => party.startMatch(makeBots(PLAYERS - Math.min(MAX_SQUAD, snap.members.length)))}
+        onExit={() => setLeft(roster.mid)}
+      />
+    );
+  return <SquadLobby party={party} snap={snap} me={me} />;
+}
+
+function SquadLobby({ party, snap, me }: { party: TitanParty; snap: PartySnap; me: Profile }) {
+  const [invite, setInvite] = useState(false);
+  const link = `${location.origin}${location.pathname}#/titans/${snap.code}`;
+  const host = snap.members.find((m) => m.pid === snap.hostPid);
+  const squad = snap.members.slice(0, MAX_SQUAD);
+  const inSquad = squad.some((m) => m.pid === party.pid);
+  const n = squad.length;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(`Battle with me in ${GAME_NAME}! Squad code ${snap.code}: ${link}`);
+      toast('Link copied — send it to your friends!');
+    } catch {
+      toast(link);
+    }
+  };
+  return (
+    <div className="tt-lobby">
+      <div className="tt-lobby-sea" aria-hidden="true">
+        {KINDS.map((k, i) => (
+          <span key={k.id} className={`tt-swim tt-swim-${i}`}>
+            {k.icon}
+          </span>
+        ))}
+      </div>
+      <div className="tt-lobby-card">
+        <h1 className="tt-title small">👥 SQUAD</h1>
+        <p className="tt-tagline">Friends type this code (or tap your link):</p>
+        <div className="tt-code" translate="no">
+          {snap.code}
+        </div>
+        <div className="btn-row center">
+          <button className="btn primary" onClick={() => setInvite(true)}>
+            📨 Invite friends
+          </button>
+          <button className="btn" onClick={() => void copy()}>
+            📋 Copy link
+          </button>
+        </div>
+        <ul className="tt-squad">
+          {Array.from({ length: MAX_SQUAD }, (_, i) => {
+            const m = squad[i];
+            if (!m)
+              return (
+                <li key={i} className="empty">
+                  <span className="tt-squad-empty">?</span> Waiting for a friend…
+                </li>
+              );
+            const you = m.pid === party.pid;
+            const link = snap.isHost ? snap.direct[m.pid] : you ? snap.direct[snap.hostPid ?? ''] : undefined;
+            return (
+              <li key={m.pid} className={you ? 'you' : ''}>
+                <AvatarIcon avatar={m.avatar} size={40} />
+                <b>{m.name}</b>
+                {you && <span className="muted small">(you)</span>}
+                {m.pid === snap.hostPid && <span title="Host">👑</span>}
+                {link !== undefined && m.pid !== snap.hostPid && <span className="tt-link" title={link ? 'Direct connection (fast)' : 'Through the server'}>{link ? '⚡' : '🌐'}</span>}
+              </li>
+            );
+          })}
+        </ul>
+        {snap.members.length === 0 ? (
+          <p className="tt-wait">Connecting…</p>
+        ) : !inSquad ? (
+          <p className="tt-wait">This squad is full ({MAX_SQUAD} players). Ask them to start a new one!</p>
+        ) : snap.isHost ? (
+          <>
+            <div className="tt-modes" role="radiogroup" aria-label="Squad mode">
+              <button className={snap.team ? 'on' : ''} onClick={() => party.setTeam(true)} role="radio" aria-checked={snap.team}>
+                🤝 Team up
+                <small>Friends vs everyone</small>
+              </button>
+              <button className={!snap.team ? 'on' : ''} onClick={() => party.setTeam(false)} role="radio" aria-checked={!snap.team}>
+                ⚔️ Battle each other
+                <small>Every player alone</small>
+              </button>
+            </div>
+            <button className="tt-play" onClick={() => party.startMatch(makeBots(PLAYERS - n))}>
+              ▶ START
+            </button>
+            <p className="tt-sub">
+              {n} {n === 1 ? 'player' : 'friends'} + {PLAYERS - n} computer players
+            </p>
+          </>
+        ) : (
+          <p className="tt-wait">
+            {snap.team ? '🤝 Team up' : '⚔️ Battle each other'} · Waiting for {host?.name ?? 'the host'} to start…
+          </p>
+        )}
+        <button className="btn tt-back" onClick={() => nav('/titans')}>
+          ← Leave squad
+        </button>
+      </div>
+      {invite && <InviteModal code={snap.code} gameTitle={GAME_NAME} me={me} link={link} path={`/titans/${snap.code}`} onClose={() => setInvite(false)} />}
     </div>
   );
 }
@@ -125,6 +298,7 @@ interface Hud {
   cannon: string | null;
   dropOn: number;
   kingSinking: boolean;
+  squad: { id: number; name: string; hp: number; shield: number; alive: boolean }[];
 }
 
 interface Ctl {
@@ -141,16 +315,32 @@ interface Ctl {
   keys: Set<string>;
 }
 
-function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: number; me: Profile; touch: boolean; settings: Settings; onAgain: () => void; onExit: () => void }) {
+function MatchScreen({
+  seed,
+  me,
+  touch,
+  settings,
+  online,
+  onAgain,
+  onExit,
+}: {
+  seed: number;
+  me: Profile;
+  touch: boolean;
+  settings: Settings;
+  online?: Online;
+  onAgain: () => void;
+  onExit: () => void;
+}) {
+  const myId = online?.myId ?? 0;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mapRef = useRef<HTMLCanvasElement>(null);
   const crossRef = useRef<HTMLDivElement>(null);
   const hitRef = useRef<HTMLDivElement>(null);
   const dmgRef = useRef<HTMLDivElement>(null);
   const [match] = useState(() => {
-    const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
-    const entrants: Entrant[] = [{ name: me.name, avatar: me.avatar, bot: false }];
-    for (let i = 1; i < PLAYERS; i++) entrants.push({ name: names[i % names.length], avatar: randomAvatar('human'), bot: true, skill: 0.15 + Math.random() * 0.6 });
+    if (online) return new Match({ seed, entrants: rosterEntrants(online.roster), bot: botThink });
+    const entrants: Entrant[] = [{ name: me.name, avatar: me.avatar, bot: false }, ...makeBots(PLAYERS - 1)];
     return new Match({ seed, entrants, bot: botThink });
   });
   const ctl = useRef<Ctl>({ stick: { x: 0, y: 0 }, lookX: 0, lookY: 0, fire: false, jump: false, zoom: false, reload: false, slot: -1, use: null, sprint: false, keys: new Set() });
@@ -161,15 +351,17 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
   const [out, setOut] = useState<{ place: number; by: string | null; won: boolean } | null>(null);
   const [locked, setLocked] = useState(touch);
   const [paused, setPaused] = useState(false);
+  const [over, setOver] = useState(false);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
 
   useEffect(() => {
     const canvas = canvasRef.current!;
-    const view = new TitanView3D(canvas, match, 0, touch ? 'low' : 'high');
-    if (import.meta.env.DEV) Object.assign(window, { __titan: match, __titanView: view });
+    const view = new TitanView3D(canvas, match, myId, touch ? 'low' : 'high');
+    const net = online ? new MatchNet(online.party, online.roster, match, myId) : null;
+    if (import.meta.env.DEV) Object.assign(window, { __titan: match, __titanView: view, __titanNet: net });
     const cam = new ShoulderCam();
-    const meP = match.players[0];
+    const meP = match.players[myId];
     let raf = 0;
     let last = performance.now();
     let acc = 0;
@@ -188,7 +380,8 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
 
     const say = (text: string, kind: string) => setBanner({ text, kind, id: Math.random() });
     const sayToast = (text: string) => setToastText({ text, id: Math.random() });
-    const name = (i: number) => (i === 0 ? 'You' : match.players[i]?.name ?? '?');
+    const name = (i: number) => (i === myId ? 'You' : match.players[i]?.name ?? '?');
+    const mate = (i: number) => match.mates(myId, i);
     const distTo = (x: number, y: number, z: number) => Math.hypot(meP.x - x, meP.y - y, meP.z - z);
 
     const handle = (evs: Ev[]) => {
@@ -196,10 +389,10 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
       for (const e of evs) {
         switch (e.t) {
           case 'shot':
-            sfx.shoot(e.w, e.p === 0 ? 1 : 0.9 - distTo(e.x0, e.y0, e.z0) / 90);
+            sfx.shoot(e.w, e.p === myId ? 1 : 0.9 - distTo(e.x0, e.y0, e.z0) / 90);
             break;
           case 'hit':
-            if (e.by === 0 && e.p !== 0) {
+            if (e.by === myId && e.p !== myId) {
               sfx.hitMark(e.head);
               const h = hitRef.current;
               if (h) {
@@ -209,7 +402,7 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
               }
               if (e.shield && match.players[e.p].shield <= 0) sfx.shieldBreak();
             }
-            if (e.p === 0) {
+            if (e.p === myId) {
               sfx.hurt();
               const by = match.players[e.by];
               const d = dmgRef.current;
@@ -223,18 +416,20 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
             }
             break;
           case 'ko': {
-            const how = e.how === 'sea' ? '🌊' : e.how === 'boom' ? '💥' : e.w ? WEAPONS[e.w].icon : '🔫';
-            const text = e.by >= 0 && e.by !== e.p ? `${name(e.by)} ${how} ${name(e.p)}` : `${name(e.p)} ${how}`;
-            setFeed((f) => [...f.slice(-4), { id: feedId++, text, mine: e.by === 0 || e.p === 0, t: performance.now() }]);
-            if (e.by === 0 && e.p !== 0) {
+            const how = e.how === 'left' ? '🚪' : e.how === 'sea' ? '🌊' : e.how === 'boom' ? '💥' : e.w ? WEAPONS[e.w].icon : '🔫';
+            const text = e.how === 'left' ? `${name(e.p)} left 🚪` : e.by >= 0 && e.by !== e.p ? `${name(e.by)} ${how} ${name(e.p)}` : `${name(e.p)} ${how}`;
+            setFeed((f) => [...f.slice(-4), { id: feedId++, text, mine: e.by === myId || e.p === myId || mate(e.p), t: performance.now() }]);
+            if (mate(e.p)) say(`💔 ${name(e.p)} was knocked out!`, 'warn');
+            if (e.by === myId && e.p !== myId) {
               sfx.ko();
               const n = meP.kos;
               say(n >= 3 ? `🔥 ${n} KOs!` : 'KNOCKED OUT!', 'ko');
             }
-            if (e.p === 0) {
+            if (e.p === myId) {
               sfx.wrong();
-              spectate = e.by >= 0 && e.by !== 0 ? e.by : -1;
-              setOut({ place: meP.place, by: e.by >= 0 && e.by !== 0 ? name(e.by) : null, won: false });
+              const buddy = match.players.find((q) => q.alive && mate(q.id));
+              spectate = buddy ? buddy.id : e.by >= 0 && e.by !== myId ? e.by : -1;
+              setOut({ place: meP.place, by: e.by >= 0 && e.by !== myId ? name(e.by) : null, won: false });
             }
             break;
           }
@@ -251,13 +446,13 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
             }
             break;
           case 'pick':
-            if (e.p === 0) {
+            if (e.p === myId) {
               sfx.coin();
               sayToast(e.text);
             }
             break;
           case 'cannon':
-            if (e.p === 0) {
+            if (e.p === myId) {
               sfx.cannon();
               say(`🚀 Flying to ${KINDS[e.to].icon} ${KINDS[e.to].name}!`, 'info');
             }
@@ -278,25 +473,25 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
             say('👑 The King Titan is sinking! Final fight!', 'danger');
             break;
           case 'splash':
-            if (e.p === 0) {
+            if (e.p === myId) {
               sfx.splash();
               say('🌊 In the sea! Swim to a Titan and climb its edge', 'warn');
             }
             break;
           case 'reload':
-            if (e.p === 0) sfx.reload();
+            if (e.p === myId) sfx.reload();
             break;
           case 'heal':
-            if (e.p === 0) sfx.heal();
+            if (e.p === myId) sfx.heal();
             break;
           case 'land':
-            if (e.p === 0) sfx.land();
+            if (e.p === myId) sfx.land();
             break;
           case 'win':
-            if (e.p === 0) {
+            if (e.p === myId || mate(e.p)) {
               sfx.win();
               setOut({ place: 1, by: null, won: true });
-            }
+            } else if (online) setOver(true);
             break;
         }
       }
@@ -336,7 +531,7 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
       const dir = cam.dir();
       const eye = { x: p.x, y: p.y + EYE, z: p.z };
       if (p.mode === 'walk' || p.mode === 'swim' || p.mode === 'air') {
-        const hit = match.cast({ x: camPos.x, y: camPos.y, z: camPos.z }, dir, 300, 0);
+        const hit = match.cast({ x: camPos.x, y: camPos.y, z: camPos.z }, dir, 300, myId);
         const P = hit && hit.t > 1.5 ? hit : { x: camPos.x + dir.x * 300, y: camPos.y + dir.y * 300, z: camPos.z + dir.z * 300 };
         const dx = P.x - eye.x;
         const dz = P.z - eye.z;
@@ -363,7 +558,7 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
         let best = settings.aimAssist ? 0.11 : 0.035;
         const range = WEAPONS[p.slots[p.cur]!].range;
         for (const q of match.players) {
-          if (q.id === 0 || !q.alive || q.mode === 'wait') continue;
+          if (q.id === myId || !q.alive || q.mode === 'wait' || match.mates(myId, q.id)) continue;
           const tx = q.x - camPos.x;
           const ty = q.y + 1.1 - camPos.y;
           const tz = q.z - camPos.z;
@@ -402,7 +597,8 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
       raf = requestAnimationFrame(loop);
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (pausedRef.current || document.hidden) return;
+      // (Online, the match goes on for everyone else, so it can't pause.)
+      if ((pausedRef.current && !online) || document.hidden) return;
       // Too slow? Draw more simply (checked every 2 seconds).
       perfN++;
       perfT += dt;
@@ -422,6 +618,10 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
         n++;
       }
       if (n === 6) acc = 0;
+      if (net) {
+        net.update();
+        handle(match.drain());
+      }
 
       // Camera.
       if (match.phase === 'pick') {
@@ -473,8 +673,12 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
           cannon,
           dropOn: p.dropOn,
           kingSinking: match.kingSinking,
+          squad:
+            p.team >= 0
+              ? match.players.filter((q) => q.id !== myId && q.team === p.team).map((q) => ({ id: q.id, name: q.name, hp: Math.max(0, q.hp), shield: q.shield, alive: q.alive }))
+              : [],
         });
-        drawMap(mapRef.current, match, cam.yaw);
+        drawMap(mapRef.current, match, cam.yaw, myId);
       }
     };
     raf = requestAnimationFrame(loop);
@@ -551,9 +755,10 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
       canvas.removeEventListener('contextmenu', noMenu);
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       stopMusic();
+      net?.dispose();
       view.dispose();
     };
-  }, [match, touch, settings]);
+  }, [match, touch, settings]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Clear the banner and pick-up note after a while.
   useEffect(() => {
@@ -571,21 +776,25 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
     return () => clearInterval(id);
   }, []);
 
-  const meP = match.players[0];
-  const report: RoundReport | null = out
+  const meP = match.players[myId];
+  // Online the host has the final say on places (and a squad can still win after you're out), so
+  // rewards wait for the end of the match there.
+  const place = out?.won ? 1 : meP.place || out?.place || 0;
+  const report: RoundReport | null =
+    out && (!online || over || out.won)
     ? {
         gameId: 'titans',
         mode: 'battle',
-        rank: out.place,
+        rank: place,
         players: PLAYERS,
-        humans: 1,
+        humans: online?.roster.humans.length ?? 1,
         // Quests: "coins" are loot crates, "quiz" answers are head shots, "finishes" are top-5 places.
         coins: Math.min(30, meP.crates),
         kos: meP.kos,
         quiz: Math.min(6, meP.heads),
-        finished: out.place <= 5,
-        score: (PLAYERS + 1 - out.place) * 10 + meP.kos * 25,
-        label: `#${out.place} · ${meP.kos} KO${meP.kos === 1 ? '' : 's'}`,
+        finished: place <= 5,
+        score: (PLAYERS + 1 - place) * 10 + meP.kos * 25,
+        label: `#${place} · ${meP.kos} KO${meP.kos === 1 ? '' : 's'}`,
       }
     : null;
   const alive = meP.alive && !out;
@@ -622,7 +831,20 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
           </div>
         </>
       )}
-      {hud?.phase === 'pick' && <PickDrop match={match} left={hud.pickLeft} chosen={hud.dropOn} onPick={(i) => (match.players[0].dropOn = i)} />}
+      {hud && hud.squad.length > 0 && (
+        <div className="tt-squadhud">
+          {hud.squad.map((q) => (
+            <div key={q.id} className={`tt-mate ${q.alive ? '' : 'out'}`}>
+              <b>{q.name}</b>
+              <i>
+                <span className="hp" style={{ width: `${q.hp}%` }} />
+                <span className="sh" style={{ width: `${q.shield}%` }} />
+              </i>
+            </div>
+          ))}
+        </div>
+      )}
+      {hud?.phase === 'pick' && <PickDrop match={match} left={hud.pickLeft} chosen={hud.dropOn} onPick={(i) => (match.players[myId].dropOn = i)} />}
       {hud && hud.phase !== 'pick' && alive && (
         <>
           <div ref={crossRef} className={`tt-cross ${ctl.current.zoom && wp?.scope ? 'scope' : ''} ${wp?.id === 'thunder' ? 'wide' : ''}`}>
@@ -729,7 +951,8 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
       {paused && !out && (
         <div className="tt-overlay">
           <div className="tt-card">
-            <h2>Paused</h2>
+            <h2>{online ? 'Menu' : 'Paused'}</h2>
+            {online && <p className="muted small">The match keeps going for your friends!</p>}
             <button className="tt-play small" onClick={() => setPaused(false)}>
               ▶ Resume
             </button>
@@ -745,12 +968,12 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
             {out.won ? (
               <>
                 <div className="tt-crown">👑</div>
-                <h1 className="tt-win">TITAN CHAMPION!</h1>
-                <p>You are the last one standing!</p>
+                <h1 className="tt-win">{meP.team >= 0 && online ? 'SQUAD CHAMPIONS!' : 'TITAN CHAMPION!'}</h1>
+                <p>{meP.team >= 0 && online ? 'Your squad is the last one standing!' : 'You are the last one standing!'}</p>
               </>
             ) : (
               <>
-                <h1 className="tt-place">#{out.place}</h1>
+                <h1 className="tt-place">#{place}</h1>
                 <p>{out.by ? `Knocked out by ${out.by}` : 'Knocked out by the sea 🌊'}</p>
               </>
             )}
@@ -765,16 +988,33 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
                 ⏱️ <b>{Math.max(0, Math.round(match.time - PICK))}s</b>
               </span>
             </div>
-            <ReportRewards id={`titans-${seed}`} report={report} />
+            <ReportRewards id={online ? `titans-${online.roster.mid}` : `titans-${seed}`} report={report} />
+            {online && !report && <p className="muted small">🎁 Rewards when the match ends</p>}
             <div className="btn-row center">
-              <button className="tt-play small" onClick={onAgain}>
-                🔁 Play again
-              </button>
-              <button className="btn" onClick={onExit}>
-                Lobby
-              </button>
+              {online ? (
+                <>
+                  {online.party.isHost() && (
+                    <button className="tt-play small" onClick={onAgain}>
+                      🔁 Play again
+                    </button>
+                  )}
+                  <button className="btn" onClick={onExit}>
+                    👥 Back to squad
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="tt-play small" onClick={onAgain}>
+                    🔁 Play again
+                  </button>
+                  <button className="btn" onClick={onExit}>
+                    Lobby
+                  </button>
+                </>
+              )}
             </div>
-            {!out.won && <p className="muted small">Watching the rest of the match…</p>}
+            {online && !online.party.isHost() && <p className="muted small">When the host starts again, you’ll jump straight in.</p>}
+            {!out.won && !over && <p className="muted small">Watching the rest of the match…</p>}
           </div>
         </div>
       )}
@@ -827,11 +1067,11 @@ function PickDrop({ match, left, chosen, onPick }: { match: Match; left: number;
 
 /* ---------------- the little map ---------------- */
 
-function drawMap(c: HTMLCanvasElement | null, m: Match, camYaw: number) {
+function drawMap(c: HTMLCanvasElement | null, m: Match, camYaw: number, myId: number) {
   if (!c) return;
   const g = c.getContext('2d')!;
   const S = c.width;
-  const me = m.players[0];
+  const me = m.players[myId];
   const k = S / (SEA_R * 2);
   g.clearRect(0, 0, S, S);
   g.save();
@@ -867,6 +1107,17 @@ function drawMap(c: HTMLCanvasElement | null, m: Match, camYaw: number) {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText(kd.icon, X(t.x), Y(t.z));
+  }
+  // Squad mates: green dots.
+  for (const q of m.players) {
+    if (!q.alive || q.mode === 'wait' || !m.mates(myId, q.id)) continue;
+    g.beginPath();
+    g.arc(X(q.x), Y(q.z), 4, 0, Math.PI * 2);
+    g.fillStyle = '#51cf66';
+    g.strokeStyle = '#000';
+    g.lineWidth = 1.5;
+    g.fill();
+    g.stroke();
   }
   // Me: an arrow pointing where the camera looks.
   if (me.mode !== 'wait') {

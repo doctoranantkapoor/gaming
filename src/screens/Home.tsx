@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { newSquad } from '../titan/squad';
 import { backend, nav, shareInvite, useDataVersion, useOnline } from "../app";
 import type { Profile } from "../backend/types";
 import { BOT_NAMES, GAME_NAME, GAME_TAGLINE } from "../titan/brand";
@@ -59,6 +60,9 @@ export default function Home({ me }: { me: Profile }) {
         <p className="th-tag">{GAME_TAGLINE}</p>
         <button className="th-play" onClick={() => nav("/titans")}>
           ▶ PLAY
+        </button>
+        <button className="th-friends" onClick={newSquad}>
+          👥 Play with friends
         </button>
         <p className="th-sub">16 players · 6 Titans · last one standing wins</p>
       </section>

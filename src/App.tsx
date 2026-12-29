@@ -36,7 +36,7 @@ export default function App() {
     inbox.on('invite', (p: { code: string; from: string; fromId?: string; gameTitle: string; path?: string }) => {
       if (blocked.has(p.fromId)) return;
       sfx.pop();
-      const to = typeof p.path === 'string' && /^\/(ludo|snakes|room)\/[A-Za-z0-9-]{2,12}$/.test(p.path) ? p.path : `/room/${p.code}`;
+      const to = typeof p.path === 'string' && /^\/titans\/[A-Za-z0-9]{4,8}$/.test(p.path) ? p.path : `/titans/${p.code}`;
       toast(`${p.from} invited you to play ${p.gameTitle || 'a game'}`, { label: 'Join', run: () => nav(to) });
     });
     inbox.on('friend', (p: { kind: string; name: string; fromId?: string }) => {
@@ -105,10 +105,10 @@ export default function App() {
   );
 }
 
-function Screen({ page, me }: { page?: string; arg?: string; me: Profile }) {
+function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile }) {
   switch (page) {
     case 'titans':
-      return <Titan me={me} />;
+      return <Titan key={arg ?? 'solo'} code={arg} me={me} />;
     case 'friends':
       return <Friends me={me} />;
     case 'me':
