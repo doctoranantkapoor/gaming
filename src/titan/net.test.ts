@@ -4,15 +4,28 @@ import { botThink } from './bots';
 import { Match } from './sim';
 import { MatchNet, rosterEntrants, type Roster, type Wire } from './net';
 
-/** Pretend network: messages arrive after a delay (and a few fast ones get lost). */
+/**
+ * Pretend network. Each phone has its own delay to the others (far-away friends have more); a
+ * message takes the sender's delay plus the receiver's, plus some wobble. Direct fast messages can
+ * get lost or arrive out of order; everything else arrives in order (like the server's connection).
+ */
 class Bus {
   now = 0;
   private q: { at: number; from: string; to: string; m: any }[] = [];
   wires = new Map<string, FakeWire>();
   lose = 0;
-  send(from: string, to: string, m: unknown, delay: number, mayLose: boolean) {
+  jitter = 20;
+  lag = new Map<string, number>();
+  private last = new Map<string, number>();
+  send(from: string, to: string, m: unknown, mayLose: boolean, ordered: boolean) {
     if (mayLose && Math.random() < this.lose) return;
-    this.q.push({ at: this.now + delay + Math.random() * 20, from, to, m: JSON.parse(JSON.stringify(m)) });
+    let at = this.now + (this.lag.get(from) ?? 30) + (this.lag.get(to) ?? 30) + Math.random() * this.jitter;
+    if (ordered) {
+      const k = `${from}>${to}`;
+      at = Math.max(at, this.last.get(k) ?? 0);
+      this.last.set(k, at);
+    }
+    this.q.push({ at, from, to, m: JSON.parse(JSON.stringify(m)) });
   }
   deliver() {
     const due = this.q.filter((x) => x.at <= this.now).sort((a, b) => a.at - b.at);
@@ -49,10 +62,10 @@ class FakeWire implements Wire {
     return this.fast;
   }
   sendFast(to: string, m: any) {
-    this.bus.send(this.pid, to, m, 60, true);
+    this.bus.send(this.pid, to, m, this.fast, !this.fast);
   }
   sendSure(to: string, m: any) {
-    this.bus.send(this.pid, to, m, 60, false);
+    this.bus.send(this.pid, to, m, false, true);
   }
   onMatch(cb: (from: string, m: any) => void) {
     this.cbs.add(cb);
@@ -147,5 +160,64 @@ describe('Titans online', () => {
     expect(f1.m.winner).toBe(host.m.winner);
     const w = host.m.players[host.m.winner];
     if (w.team === 0) for (const p of host.m.players) if (p.team === 0) expect(p.place).toBe(1);
+  }, 120_000);
+
+  // Friends far apart: India ↔ Russia is about 150–250 ms each way through the internet; through the
+  // realtime server (in Tokyo) a message goes phone → server → phone.
+  it.each([
+    ['UP ↔ MP, through the server', { p0: 75, p1: 90 }, false, 0, 60],
+    ['India ↔ Russia, through the server', { p0: 90, p1: 190 }, false, 0, 120],
+    ['India ↔ Russia, direct, losing 8% of updates', { p0: 90, p1: 190 }, true, 0.08, 150],
+    ['India, Russia and Japan, through the server, very shaky network', { p0: 150, p1: 300, p2: 250 }, false, 0, 300],
+  ] as const)('far-away friends: %s', (_name, lag, fast, lose, jitter) => {
+    const humans = Object.keys(lag).length;
+    const s = setup(humans, false, fast);
+    for (const [pid, ms] of Object.entries(lag)) s.bus.lag.set(pid, ms);
+    s.bus.lose = lose;
+    s.bus.jitter = jitter;
+    const gaps: number[] = [];
+    // Count the damage far friends deal to players the host runs, as sent and as the host gets it.
+    const [h0, ...fs] = s.devices;
+    let claimed = 0;
+    let applied = 0;
+    for (const f of fs) {
+      const hurt = f.m.hurt.bind(f.m);
+      f.m.hurt = (q, dmg, by, ...rest) => {
+        if (by === f.id && q.alive && h0.m.owned[q.id] && !f.m.mates(by, q.id)) claimed += dmg;
+        hurt(q, dmg, by, ...rest);
+      };
+    }
+    const apply = h0.m.apply.bind(h0.m);
+    h0.m.apply = (e) => {
+      if (e.k === 'hit' && e.by !== 0 && h0.m.owned[e.p]) applied += e.dmg;
+      apply(e);
+    };
+    run(s, 420, (t) => {
+      if (Math.round(t * 60) % 60 !== 0) return;
+      const [host, friend] = s.devices;
+      if (host.m.phase !== 'play') return;
+      // How far from where they really are (on the host) does the far friend see each computer player?
+      for (const b of host.m.players) {
+        const c = friend.m.players[b.id];
+        if (b.bot && b.alive && c.alive && b.mode === 'walk') gaps.push(Math.hypot(b.x - c.x, b.z - c.z));
+      }
+    });
+    const [host, ...friends] = s.devices;
+    expect(host.m.phase).toBe('over');
+    for (const f of friends) {
+      expect(f.m.phase).toBe('over');
+      expect(f.m.winner).toBe(host.m.winner);
+      for (const p of host.m.players) expect(f.m.players[p.id].place).toBe(p.place);
+    }
+    // The far friends' shots count: every hit they land reaches the host (a few may still be on
+    // the way when the match ends).
+    const friendDamage = friends.reduce((sum, f) => sum + f.m.players[f.id].damage, 0);
+    expect(applied).toBeGreaterThanOrEqual(claimed * 0.9 - 40);
+    expect(applied).toBeLessThanOrEqual(claimed + 1);
+    gaps.sort((a, b) => a - b);
+    const median = gaps[gaps.length >> 1];
+    expect(median).toBeLessThan(6);
+    if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TITAN_NET_REPORT)
+      console.log(`${_name}: shown ${median.toFixed(1)} m behind (worst ${gaps[gaps.length - 1].toFixed(1)} m), friends dealt ${Math.round(friendDamage)} damage (${Math.round(applied)}/${Math.round(claimed)} arrived), match ${host.m.time.toFixed(0)} s`);
   }, 120_000);
 });
