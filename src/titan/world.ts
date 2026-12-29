@@ -121,11 +121,15 @@ export interface Deck {
   obstacles: Obstacle[];
   crates: Spot[];
   cannons: Spot[];
+  /** The steering wheel near the head: whoever stands at it can drive the Titan. */
+  helm: Spot;
   /** Roughly how far from its middle the land reaches (for quick checks). */
   reach: number;
 }
 
 export const NO_LAND = -100;
+/** Where the steering wheel stands, as a share of the half-length towards the head. */
+export const HELM_Z = 0.68;
 const RIM = 1.1;
 
 function deckHeight(k: Kind, x: number, z: number, seed: number) {
@@ -149,8 +153,9 @@ export function makeDeck(k: Kind, seed: number): Deck {
   const nz = Math.ceil(k.L) + 1;
   const h = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = deckHeight(k, -hx + i, -hz + j, seed);
-  const deck: Deck = { kind: k, hx, hz, nx, nz, h, obstacles: [], crates: [], cannons: [], reach: Math.max(hx, hz) };
+  const deck: Deck = { kind: k, hx, hz, nx, nz, h, obstacles: [], crates: [], cannons: [], helm: { x: 0, z: 0, y: 0 }, reach: Math.max(hx, hz) };
   const at = (x: number, z: number) => deckAt(deck, x, z);
+  deck.helm = { x: 0, z: hz * HELM_Z, y: at(0, hz * HELM_Z) };
   const ell = (x: number, z: number) => (x / hx) ** 2 + (z / hz) ** 2;
   const slope = (x: number, z: number, s: number) =>
     Math.max(Math.abs(at(x + s, z) - at(x - s, z)), Math.abs(at(x, z + s) - at(x, z - s)));
@@ -158,6 +163,7 @@ export function makeDeck(k: Kind, seed: number): Deck {
   const free = (x: number, z: number, r: number) =>
     !obs.some((o) => Math.hypot(o.x - x, o.z - z) < r + (o.r || Math.max(o.w, o.d) / 2)) &&
     !deck.cannons.some((c) => Math.hypot(c.x - x, c.z - z) < r + 3) &&
+    Math.hypot(deck.helm.x - x, deck.helm.z - z) > r + 4 &&
     !deck.crates.some((c) => Math.hypot(c.x - x, c.z - z) < r + 1.5);
   const randIn = (maxE: number) => {
     for (let t = 0; t < 50; t++) {
@@ -260,6 +266,10 @@ export interface Titan {
   wx: number;
   wz: number;
   waypointT: number;
+  /** Swimming speed right now (speeds up and slows down smoothly). */
+  sp: number;
+  /** Someone at the wheel: the way they push the stick (world direction, length up to 1), or null. */
+  drive: { x: number; z: number } | null;
 }
 
 /** Local point → world point. */
@@ -327,9 +337,14 @@ export function makeTitans(seed: number): Titan[] {
     const x = Math.sin(a) * rad;
     const z = Math.cos(a) * rad;
     const yaw = Math.atan2(-x, -z) + (R() - 0.5) * 1.6;
-    return { i, deck, x, z, yaw, vx: 0, vz: 0, turn: 0.1, sink: 0, phase: 'roam' as TitanPhase, diveAt: Infinity, wx: x, wz: z, waypointT: 0 };
+    return { i, deck, x, z, yaw, vx: 0, vz: 0, turn: 0.1, sink: 0, phase: 'roam' as TitanPhase, diveAt: Infinity, wx: x, wz: z, waypointT: 0, sp: k.speed, drive: null };
   });
 }
+
+/** How much faster than its own pace a Titan swims with someone at the wheel pushing hard. */
+export const DRIVE_BOOST = 1.7;
+/** Top speed with someone at the wheel (metres a second). */
+export const DRIVE_MAX = 8.5;
 
 /** Rough size for keeping Titans apart. */
 export const titanRadius = (t: Titan) => (t.deck.hx + t.deck.hz) / 2;
@@ -366,20 +381,38 @@ export function moveTitans(titans: Titan[], dt: number, time: number, R: () => n
       t.waypointT = 35 + R() * 25;
     }
     let want = Math.atan2(t.wx - t.x, t.wz - t.z);
-    // Steer away from Titans that are too close.
-    for (const o of titans) {
-      if (o === t || o.phase === 'gone') continue;
-      const d = Math.hypot(o.x - t.x, o.z - t.z);
-      const min = titanRadius(t) + titanRadius(o) + 4;
-      if (d < min + 14) {
-        const away = Math.atan2(t.x - o.x, t.z - o.z);
-        const k2 = Math.min(1, (min + 14 - d) / 14);
-        want = want + wrapAngle(away - want) * k2 * 0.8;
+    let turn = t.turn;
+    let speed = k.speed;
+    const d = t.drive;
+    if (d && t.phase !== 'dive') {
+      // A player at the wheel: head where they push, fast; ease off when they let go.
+      const push = Math.min(1, Math.hypot(d.x, d.z));
+      if (push > 0.15) {
+        want = Math.atan2(d.x, d.z);
+        speed = Math.min(DRIVE_MAX, k.speed * (1.3 + DRIVE_BOOST * push));
+      } else {
+        want = t.yaw;
+        speed = k.speed * 0.5;
+      }
+      turn = t.turn * 3.2;
+    } else {
+      // Steer away from Titans that are too close.
+      for (const o of titans) {
+        if (o === t || o.phase === 'gone') continue;
+        const dd = Math.hypot(o.x - t.x, o.z - t.z);
+        const min = titanRadius(t) + titanRadius(o) + 4;
+        if (dd < min + 14) {
+          const away = Math.atan2(t.x - o.x, t.z - o.z);
+          const k2 = Math.min(1, (min + 14 - dd) / 14);
+          want = want + wrapAngle(away - want) * k2 * 0.8;
+        }
       }
     }
+    if (t.phase === 'dive') speed = k.speed * 0.4;
+    t.sp += (speed - t.sp) * Math.min(1, dt * 0.9);
     const diff = wrapAngle(want - t.yaw);
-    t.yaw = wrapAngle(t.yaw + Math.max(-t.turn * dt, Math.min(t.turn * dt, diff)));
-    const sp = t.phase === 'dive' ? k.speed * 0.4 : k.speed;
+    t.yaw = wrapAngle(t.yaw + Math.max(-turn * dt, Math.min(turn * dt, diff)));
+    const sp = t.sp;
     t.vx = Math.sin(t.yaw) * sp;
     t.vz = Math.cos(t.yaw) * sp;
     t.x += t.vx * dt;

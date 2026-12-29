@@ -9,7 +9,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Particles } from '../three/world';
-import { setAnisotropy } from './assets';
+import { pbr, setAnisotropy } from './assets';
 import { gunModel } from './guns';
 import {
   HAZE,
@@ -29,7 +29,7 @@ import {
 } from './scenery';
 import { EYE, MAX_HP, MAX_SHIELD, WEAPONS, type Ev, type Match, type Player, type What } from './sim';
 import { lookFor, SoldierView, type SoldierMode } from './soldier';
-import { NO_LAND, SEA_R, titanLift, type Deck, type Kind, type Titan } from './world';
+import { NO_LAND, SEA_R, titanLift, wrapAngle, type Deck, type Kind, type Titan } from './world';
 
 export type Quality = 'high' | 'low';
 
@@ -196,6 +196,11 @@ export class TitanView {
   private cannonRings: THREE.Mesh[] = [];
   private warnSign: THREE.Sprite;
   private foam: THREE.Mesh;
+  /** The steering wheel (spins as the driver turns), its glowing ring, and the STEER sign over it. */
+  private wheel = new THREE.Group();
+  private wheelAngle = 0;
+  private helmRing: THREE.Mesh;
+  readonly helmSign: THREE.Sprite;
   private glowMats: THREE.MeshStandardMaterial[] = [];
   /** Tufts of grass (hidden when the device is struggling). */
   grass: THREE.InstancedMesh | null = null;
@@ -271,6 +276,55 @@ export class TitanView {
       this.group.add(g);
     }
 
+    // The steering wheel near the head: a wooden ship's wheel on a post.
+    {
+      const h = d.helm;
+      const g = new THREE.Group();
+      g.position.set(h.x, h.y, h.z);
+      const wood = pbr('wood', { repeat: 0.5, tint: 0xb07a48, rough: 0.6 });
+      const dark = pbr('wood', { repeat: 0.5, tint: 0x6a4428, rough: 0.7 });
+      const brass = std(0xd0a040, { metalness: 0.9, roughness: 0.28 });
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 0.22, 20), dark);
+      plate.position.y = 0.11;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.15, 0.34), wood);
+      post.position.y = 0.72;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.5), dark);
+      cap.position.set(0, 1.32, -0.04);
+      this.wheel.position.set(0, 1.42, -0.32);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.045, 10, 40), wood);
+      const rim2 = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 8, 24), dark);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.16, 14), brass);
+      hub.rotation.x = Math.PI / 2;
+      this.wheel.add(rim, rim2, hub);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const spoke = new THREE.Group();
+        spoke.rotation.z = a;
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.5, 8), wood);
+        bar.position.y = 0.25;
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.028, 0.2, 8), dark);
+        grip.position.y = 0.62;
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), brass);
+        knob.position.y = 0.73;
+        spoke.add(bar, grip, knob);
+        this.wheel.add(spoke);
+      }
+      for (const o of [plate, post, cap, rim]) o.castShadow = true;
+      g.add(plate, post, cap, this.wheel);
+      this.helmRing = new THREE.Mesh(
+        new THREE.RingGeometry(1.9, 2.4, 40),
+        new THREE.MeshBasicMaterial({ color: 0xffc94a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
+      );
+      this.helmRing.rotation.x = -Math.PI / 2;
+      this.helmRing.position.y = 0.09;
+      g.add(this.helmRing);
+      this.helmSign = textSprite('STEER', '#ffd166', 2.2);
+      this.helmSign.position.set(0, 3.6, 0);
+      this.helmSign.visible = false;
+      g.add(this.helmSign);
+      this.group.add(g);
+    }
+
     // White foam where the Titan meets the sea.
     this.foam = new THREE.Mesh(
       new THREE.RingGeometry(0.96, 1.12, 64),
@@ -287,6 +341,14 @@ export class TitanView {
 
   get foamMesh() {
     return this.foam;
+  }
+
+  /** Where a driver's left and right hands hold the wheel (world). */
+  grips(out: [THREE.Vector3, THREE.Vector3]) {
+    this.wheel.updateWorldMatrix(true, false);
+    this.wheel.localToWorld(out[0].set(0.47, 0.12, -0.03));
+    this.wheel.localToWorld(out[1].set(-0.47, 0.12, -0.03));
+    return out;
   }
 
   private add(obj: THREE.Object3D, kind: Part['kind'], side = 0, phase = 0) {
@@ -624,6 +686,18 @@ export class TitanView {
       const s = 1 + Math.sin(time * 4) * 0.08;
       r.scale.set(s, s, s);
     }
+    // The wheel turns the way the driver steers; the ring glows while nobody holds it.
+    let want = 0;
+    const dr = t.drive;
+    if (dr && Math.hypot(dr.x, dr.z) > 0.15) want = Math.max(-1.3, Math.min(1.3, wrapAngle(Math.atan2(dr.x, dr.z) - t.yaw))) * 2.4;
+    this.wheelAngle += (want - this.wheelAngle) * Math.min(1, dt * 3);
+    this.wheel.rotation.z = -this.wheelAngle;
+    this.helmRing.visible = !dr && (t.phase === 'roam' || t.phase === 'warn');
+    if (this.helmRing.visible) {
+      const s = 1 + Math.sin(time * 3.5) * 0.1;
+      this.helmRing.scale.set(s, s, s);
+    }
+    this.helmSign.position.y = 3.6 + Math.sin(time * 3) * 0.25;
     for (const g of this.glowMats) g.emissiveIntensity = 0.9 + Math.sin(time * 2.2 + t.i) * 0.3;
     // Warning: the land flashes red and a sign appears.
     const warn = t.phase === 'warn' || t.phase === 'dive';
@@ -981,8 +1055,10 @@ export class TitanView3D {
         }
         case 'ko': {
           const p = this.m.players[e.p];
-          this.particles.burst(p.x, p.y + 1, p.z, '#ffd98a', 18, 4, 0.5, 6, 0.6);
-          this.particles.burst(p.x, p.y + 0.3, p.z, '#9c907a', 16, 1.5, 1.2, 0.5, 0.4);
+          const [kx, ky, kz] = e.at ?? [p.x, p.y, p.z];
+          this.particles.burst(kx, ky + 1, kz, '#ffd98a', 18, 4, 0.5, 6, 0.6);
+          this.particles.burst(kx, ky + 0.3, kz, '#9c907a', 16, 1.5, 1.2, 0.5, 0.4);
+          if (e.back) break;
           const w = this.who.get(e.p);
           if (w && w.deadT < 0) {
             w.deadT = 0;
@@ -1044,14 +1120,24 @@ export class TitanView3D {
 
   /** Hide your own body (when the camera is inside it or looking through a scope). */
   hideMe = false;
+  private grip: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
 
   /** Draw a frame. Camera must already be placed. */
   frame(dt: number) {
     this.time += dt;
     const m = this.m;
     const t = m.time;
+    const me = m.players[this.me];
     for (const v of this.titans) {
       v.update(t, dt);
+      // "STEER" over the wheel of the Titan you're on (when nobody holds it).
+      let sign = false;
+      if (me && me.alive && me.mode === 'walk' && me.on === v.t.i && me.drive < 0 && !v.t.drive && (v.t.phase === 'roam' || v.t.phase === 'warn')) {
+        const hw = m.helmWorld(v.t.i);
+        const dh = Math.hypot(hw.x - me.x, hw.z - me.z);
+        sign = dh > 2.6 && dh < 60;
+      }
+      v.helmSign.visible = sign;
       if (v.t.phase === 'dive' && Math.random() < dt * 30) {
         const a = Math.random() * Math.PI * 2;
         const d = v.t.deck;
@@ -1101,17 +1187,21 @@ export class TitanView3D {
         w.s.setGun(gunModel(id));
       }
       const mode: SoldierMode = over && p.place === 1 ? 'win' : (p.mode as SoldierMode);
+      const aiming = w.aim > 0 || p.cmd.zoom;
+      const tv = p.drive >= 0 && p.mode === 'walk' && !aiming ? this.titans[p.drive] : undefined;
       w.s.update(
         {
           x: p.x,
           y: p.mode === 'swim' ? p.y - 0.3 : p.y,
           z: p.z,
-          yaw: p.yaw,
+          // At the wheel: face the way the Titan swims, hands on the wheel.
+          yaw: tv ? tv.t.yaw : p.yaw,
+          grips: tv ? tv.grips(this.grip) : null,
           pitch: p.pitch,
           vx: p.vx,
           vz: p.vz,
           mode,
-          aim: w.aim > 0 || p.cmd.zoom ? 1 : 0,
+          aim: aiming ? 1 : 0,
           shotT: w.shotT,
           reload: p.reloadT > 0,
           using: p.using !== null,
@@ -1240,7 +1330,6 @@ export class TitanView3D {
     // Clouds fade out once you are low down.
     this.clouds.visible = cam.y > 30;
     // Shadows follow you.
-    const me = m.players[this.me];
     this.sun.position.set(me.x + SUN_DIR.x * 100, me.y + SUN_DIR.y * 100, me.z + SUN_DIR.z * 100);
     this.sun.target.position.set(me.x, me.y, me.z);
 
@@ -1289,6 +1378,8 @@ export class ShoulderCam {
   zoom = 0;
   /** True when the camera is squeezed up against you (so your body is hidden). */
   close = false;
+  private driveK = 0;
+  private sprintK = 0;
   private pos = new THREE.Vector3();
   private ready = false;
 
@@ -1299,9 +1390,16 @@ export class ShoulderCam {
     this.zoom += ((scoped > 0 ? 1 : 0) - this.zoom) * Math.min(1, dt * 12);
     const z = this.zoom;
     const air = p.mode === 'drop' || p.mode === 'glide' || p.mode === 'fly';
-    const dist = (air ? 7.5 : p.mode === 'swim' ? 4.8 : 4.4) * (1 - z);
-    const side = (air ? 0 : 0.85) * (1 - z);
-    let up = (air ? 1.4 : 0.6) * (1 - z);
+    // At a Titan's wheel: further back and higher, to see where you're going.
+    const driving = p.drive >= 0 && p.mode === 'walk';
+    this.driveK += ((driving ? 1 : 0) - this.driveK) * Math.min(1, dt * 3);
+    const dk = this.driveK;
+    const dist = ((air ? 7.5 : p.mode === 'swim' ? 4.8 : 4.4) + dk * 3.6) * (1 - z);
+    const side = (air ? 0 : 0.85 * (1 - dk)) * (1 - z);
+    let up = ((air ? 1.4 : 0.6) + dk * 1.1) * (1 - z);
+    // Sprinting: the view widens a little, so speed feels like speed.
+    const fast = p.mode === 'walk' && !driving && Math.hypot(p.vx, p.vz) > 9 ? 1 : 0;
+    this.sprintK += (fast - this.sprintK) * Math.min(1, dt * 4);
     const eye = new THREE.Vector3(p.x, p.y + EYE + (p.mode === 'swim' ? -0.2 : 0), p.z);
     const fwd = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
     const right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
@@ -1340,7 +1438,7 @@ export class ShoulderCam {
     this.pos.lerp(want, 1 - Math.exp(-dt * (z > 0.5 ? 40 : 22)));
     cam.position.copy(this.pos);
     cam.lookAt(this.pos.clone().add(fwd));
-    const fov = 70 / (1 + z * ((scoped || 1) - 1));
+    const fov = (70 + this.sprintK * 7) / (1 + z * ((scoped || 1) - 1));
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();

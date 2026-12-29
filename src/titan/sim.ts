@@ -59,8 +59,8 @@ export const BODY_H = 1.8;
 export const BODY_R = 0.45;
 export const MAX_HP = 100;
 export const MAX_SHIELD = 100;
-export const RUN = 6.6;
-export const SPRINT = 8.4;
+export const RUN = 7.6;
+export const SPRINT = 10.6;
 export const SWIM = 3.4;
 export const GRAVITY = 24;
 export const JUMP = 8.6;
@@ -85,8 +85,10 @@ export interface Cmd {
   slot: -1 | 0 | 1 | 2;
   use: 'med' | 'juice' | null;
   sprint: boolean;
+  /** Take (or let go of) the Titan's steering wheel. */
+  helm: boolean;
 }
-export const IDLE: Cmd = { mx: 0, mz: 0, jump: false, fire: false, yaw: 0, pitch: 0, zoom: false, reload: false, slot: -1, use: null, sprint: false };
+export const IDLE: Cmd = { mx: 0, mz: 0, jump: false, fire: false, yaw: 0, pitch: 0, zoom: false, reload: false, slot: -1, use: null, sprint: false, helm: false };
 
 export interface Player {
   id: number;
@@ -132,6 +134,12 @@ export interface Player {
   /** Which Titan to drop onto at the start. */
   dropOn: number;
   lastHitBy: number;
+  /** Second chances used (knocked out early: you parachute back in once). */
+  comebacks: number;
+  /** The Titan whose wheel you're at (-1 = none), and which way you push the stick. */
+  drive: number;
+  steerX: number;
+  steerZ: number;
   cmd: Cmd;
   /** For bots: their own brain. */
   brain?: unknown;
@@ -180,7 +188,7 @@ export type KoHow = 'shot' | 'boom' | 'sea' | 'left';
 export type Ev =
   | { t: 'shot'; p: number; w: WeaponId; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; hit: 0 | 1 | 2 }
   | { t: 'hit'; p: number; by: number; dmg: number; head: boolean; shield: boolean }
-  | { t: 'ko'; p: number; by: number; how: KoHow; w: WeaponId | null }
+  | { t: 'ko'; p: number; by: number; how: KoHow; w: WeaponId | null; back?: boolean; at?: [number, number, number] }
   | { t: 'boom'; x: number; y: number; z: number }
   | { t: 'pick'; p: number; text: string }
   | { t: 'crate'; id: number }
@@ -192,7 +200,8 @@ export type Ev =
   | { t: 'splash'; p: number }
   | { t: 'reload'; p: number }
   | { t: 'heal'; p: number; item: 'med' | 'juice' }
-  | { t: 'win'; p: number };
+  | { t: 'win'; p: number }
+  | { t: 'helm'; p: number; titan: number };
 
 /**
  * Online play: what one device tells the others. Each device runs its own player (and the host also
@@ -201,7 +210,7 @@ export type Ev =
 export type Net =
   | { k: 'shot'; p: number; w: WeaponId; a: number[]; hit: 0 | 1 | 2; r?: number[] }
   | { k: 'hit'; p: number; by: number; dmg: number; head: boolean; how: KoHow; w: WeaponId | null }
-  | { k: 'ko'; p: number; by: number; how: KoHow; w: WeaponId | null }
+  | { k: 'ko'; p: number; by: number; how: KoHow; w: WeaponId | null; back?: boolean }
   | { k: 'boom'; x: number; y: number; z: number; by: number; r: number }
   | { k: 'crate'; id: number; by: number }
   | { k: 'take'; id: number }
@@ -237,8 +246,12 @@ export interface Entrant {
 export const PICK = 8;
 export const WARN = 15;
 /** When each Titan dives (seconds into the match), in order. */
-export const DIVE_TIMES = [PICK + 64, PICK + 104, PICK + 140, PICK + 172, PICK + 200];
-export const KING_SINK_AT = PICK + 226;
+export const DIVE_TIMES = [PICK + 125, PICK + 200, PICK + 265, PICK + 320, PICK + 365];
+export const KING_SINK_AT = PICK + 405;
+/** Knocked out before this? You parachute back in (once). */
+export const SECOND_CHANCE = PICK + 90;
+/** How close you must stand to grab a Titan's wheel. */
+export const HELM_REACH = 2.8;
 const KING_SINK_SPEED = 0.2;
 const RUSH_AT = KING_SINK_AT + 120;
 
@@ -401,6 +414,10 @@ export class Match {
       cannonCd: 0,
       dropOn,
       lastHitBy: -1,
+      comebacks: 0,
+      drive: -1,
+      steerX: 0,
+      steerZ: 0,
       cmd: { ...IDLE },
     };
   }
@@ -431,6 +448,36 @@ export class Match {
     const c = t.deck.cannons[ci];
     const w = toWorld(t, c.x, c.z);
     return { x: w.x, y: c.y + titanLift(t, this.time), z: w.z };
+  }
+  /** The steering wheel on a Titan's back (world). */
+  helmWorld(ti: number): { x: number; y: number; z: number } {
+    const t = this.titans[ti];
+    const h = t.deck.helm;
+    const w = toWorld(t, h.x, h.z);
+    return { x: w.x, y: h.y + titanLift(t, this.time), z: w.z };
+  }
+  /** Where the driver stands: just behind the wheel. */
+  driveSpot(ti: number): { x: number; y: number; z: number } {
+    const t = this.titans[ti];
+    const h = t.deck.helm;
+    const z = h.z - 1.05;
+    const w = toWorld(t, h.x, z);
+    return { x: w.x, y: deckAt(t.deck, h.x, z) + titanLift(t, this.time), z: w.z };
+  }
+  /** The Titan whose wheel this player could take right now, or -1. */
+  canDrive(p: Player): number {
+    if (!p.alive || p.mode !== 'walk' || p.on < 0 || p.drive >= 0) return -1;
+    const t = this.titans[p.on];
+    if (!t || (t.phase !== 'roam' && t.phase !== 'warn')) return -1;
+    const w = this.helmWorld(p.on);
+    if (Math.hypot(w.x - p.x, w.z - p.z) > HELM_REACH || Math.abs(w.y - p.y) > 1.6) return -1;
+    if (this.driver(p.on) >= 0) return -1;
+    return p.on;
+  }
+  /** Who is at this Titan's wheel (-1 = nobody). */
+  driver(ti: number): number {
+    for (const q of this.players) if (q.alive && q.drive === ti) return q.id;
+    return -1;
   }
   /** Ground (or roof, or rock top) under a point. */
   support(x: number, z: number): { h: number; titan: number } {
@@ -514,6 +561,12 @@ export class Match {
         carried.push({ p, t, x: l.x, z: l.z });
       }
     const yaws = this.titans.map((t) => t.yaw);
+    for (const t of this.titans) t.drive = null;
+    for (const p of this.players)
+      if (p.alive && p.drive >= 0) {
+        const t = this.titans[p.drive];
+        if (t && !t.drive) t.drive = { x: p.steerX, z: p.steerZ };
+      }
     if (this.auth) moveTitans(this.titans, dt, this.time, this.R);
     else this.driftTitans(dt);
     for (const c of carried) {
@@ -617,6 +670,21 @@ export class Match {
       }
     }
 
+    if (c.helm) {
+      if (p.drive >= 0) p.drive = -1;
+      else {
+        const ti = this.canDrive(p);
+        if (ti >= 0) {
+          p.drive = ti;
+          p.using = null;
+          this.events.push({ t: 'helm', p: p.id, titan: ti });
+        }
+      }
+    }
+    if (p.drive >= 0) {
+      const t = this.titans[p.drive];
+      if (!t || t.phase === 'dive' || t.phase === 'gone' || p.mode !== 'walk') p.drive = -1;
+    }
     this.move(p, dt);
     if (!p.alive) return;
     if (c.fire && !p.using && p.mode !== 'drop' && p.mode !== 'wait' && p.mode !== 'fly') this.fire(p);
@@ -640,6 +708,21 @@ export class Match {
     if (p.using) speed *= 0.5;
     if (c.zoom) speed *= 0.6;
 
+    if (p.drive >= 0 && p.mode === 'walk') {
+      p.steerX = mx;
+      p.steerZ = mz;
+      if (c.jump) p.drive = -1;
+      else {
+        // Stand at the wheel: the stick steers the Titan instead of your feet.
+        const w = this.driveSpot(p.drive);
+        p.x = w.x;
+        p.z = w.z;
+        p.y = w.y;
+        p.vx = p.vz = p.vy = 0;
+        p.on = p.drive;
+        return;
+      }
+    }
     switch (p.mode) {
       case 'wait':
         return;
@@ -1086,13 +1169,18 @@ export class Match {
   }
 
   private knockOut(q: Player, by: number, how: KoHow, w: WeaponId | null) {
-    q.alive = false;
-    q.hp = 0;
-    q.using = null;
-    q.place = this.alive().length + 1;
+    // Early on, a knock-out isn't the end: you drop your stuff and parachute back in (once).
+    const back = how !== 'left' && this.phase === 'play' && this.time < SECOND_CHANCE && q.comebacks === 0;
+    if (!back) {
+      q.alive = false;
+      q.hp = 0;
+      q.using = null;
+      q.drive = -1;
+      q.place = this.alive().length + 1;
+    }
     if (by >= 0 && by !== q.id && this.owned[by]) this.players[by].kos++;
-    this.events.push({ t: 'ko', p: q.id, by, how, w });
-    if (this.online) this.net.push({ k: 'ko', p: q.id, by, how, w });
+    this.events.push({ t: 'ko', p: q.id, by, how, w, back, at: [q.x, q.y, q.z] });
+    if (this.online) this.net.push({ k: 'ko', p: q.id, by, how, w, back });
     // Drop everything.
     const drops: What[] = [];
     for (let s = 1; s <= 2; s++) {
@@ -1105,6 +1193,34 @@ export class Match {
       const a = (i / Math.max(1, drops.length)) * Math.PI * 2;
       this.dropLoot(q.x + Math.sin(a) * 0.9, q.z + Math.cos(a) * 0.9, what, -1);
     });
+    if (back) this.comeBack(q);
+  }
+
+  /** Start again from the sky over a Titan that isn't about to dive, with just a pistol. */
+  private comeBack(q: Player) {
+    q.comebacks++;
+    q.hp = MAX_HP;
+    q.shield = 0;
+    q.using = null;
+    q.drive = -1;
+    q.slots = ['zapper', null, null];
+    q.cur = 0;
+    q.mag = [WEAPONS.zapper.mag, 0, 0];
+    q.spare = [Infinity, 0, 0];
+    q.reloadT = 0;
+    q.meds = 1;
+    q.juices = 0;
+    const ok = this.titans.filter((t) => t.phase === 'roam' && t.diveAt - this.time > 45);
+    const t = ok.length ? ok[Math.floor(this.R() * ok.length)] : this.titans.find((t) => t.deck.kind.king)!;
+    const w = toWorld(t, (this.R() * 2 - 1) * t.deck.hx * 0.5, (this.R() * 2 - 1) * t.deck.hz * 0.5);
+    q.x = w.x;
+    q.z = w.z;
+    q.y = 75;
+    q.vx = q.vy = q.vz = 0;
+    q.mode = 'drop';
+    q.on = -1;
+    q.dropOn = t.i;
+    q.brain = undefined;
   }
 
   private dropLoot(x: number, z: number, what: What, from: number) {
@@ -1308,6 +1424,12 @@ export class Match {
       case 'ko': {
         const q = this.players[e.p];
         if (!q || !q.alive || this.owned[q.id]) return;
+        if (e.back) {
+          // Knocked out early: they parachute back in (their own device moves them).
+          if (e.by >= 0 && e.by !== e.p && this.owned[e.by]) this.players[e.by].kos++;
+          this.events.push({ t: 'ko', p: e.p, by: e.by, how: e.how, w: e.w, back: true });
+          return;
+        }
         q.alive = false;
         q.hp = 0;
         q.using = null;

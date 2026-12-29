@@ -44,7 +44,7 @@ function saveSettings(s: Settings) {
 /** Computer players to fill a match up to 16. */
 function makeBots(n: number): Entrant[] {
   const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
-  return Array.from({ length: n }, (_, i) => ({ name: names[i % names.length], avatar: randomAvatar('human'), bot: true, skill: 0.15 + Math.random() * 0.6 }));
+  return Array.from({ length: n }, (_, i) => ({ name: names[i % names.length], avatar: randomAvatar('human'), bot: true, skill: 0.08 + Math.random() * 0.5 }));
 }
 
 
@@ -90,8 +90,10 @@ function Lobby({ me, touch, settings, setSettings, onPlay }: { me: Profile; touc
         <JoinBox />
         <ul className="tt-how">
           <li>🪂 Drop from the sky onto a giant Titan</li>
-          <li>📦 Open crates for blasters, med kits and shields</li>
-          <li>⚠️ Titans dive under the sea! Glide or fire a 🚀 cannon to another one</li>
+          <li>📦 Open crates for guns, med kits and shields</li>
+          <li>☸️ Grab the wheel on a Titan's head and steer it anywhere</li>
+          <li>⚠️ Titans dive under the sea! Drive, glide or fire a 🚀 cannon to another one</li>
+          <li>💫 Knocked out in the first 90 seconds? You parachute back in once</li>
           <li>👑 The final fight is on the sinking King Titan</li>
         </ul>
         <details className="tt-settings">
@@ -302,6 +304,8 @@ interface Hud {
   mode: Player['mode'];
   dive: { name: string; icon: string; in: number; mine: boolean; now: boolean } | null;
   cannon: string | null;
+  /** The Titan's wheel: close enough to take it, or holding it. */
+  helm: 'take' | 'driving' | null;
   dropOn: number;
   kingSinking: boolean;
   squad: { id: number; name: string; hp: number; shield: number; alive: boolean }[];
@@ -318,6 +322,7 @@ interface Ctl {
   slot: -1 | 0 | 1 | 2;
   use: 'med' | 'juice' | null;
   sprint: boolean;
+  helm: boolean;
   keys: Set<string>;
 }
 
@@ -349,7 +354,7 @@ function MatchScreen({
     const entrants: Entrant[] = [{ name: me.name, avatar: me.avatar, bot: false }, ...makeBots(PLAYERS - 1)];
     return new Match({ seed, entrants, bot: botThink });
   });
-  const ctl = useRef<Ctl>({ stick: { x: 0, y: 0 }, lookX: 0, lookY: 0, fire: false, jump: false, zoom: false, reload: false, slot: -1, use: null, sprint: false, keys: new Set() });
+  const ctl = useRef<Ctl>({ stick: { x: 0, y: 0 }, lookX: 0, lookY: 0, fire: false, jump: false, zoom: false, reload: false, slot: -1, use: null, sprint: false, helm: false, keys: new Set() });
   const [hud, setHud] = useState<Hud | null>(null);
   const [feed, setFeed] = useState<Feed[]>([]);
   const [banner, setBanner] = useState<{ text: string; kind: string; id: number } | null>(null);
@@ -426,13 +431,16 @@ function MatchScreen({
             const text = e.how === 'left' ? `${name(e.p)} left 🚪` : e.by >= 0 && e.by !== e.p ? `${name(e.by)} ${how} ${name(e.p)}` : `${name(e.p)} ${how}`;
             const ko = e.w && e.how !== 'left' && e.how !== 'sea' && e.how !== 'boom' && e.by >= 0 && e.by !== e.p ? { by: name(e.by), w: e.w, p: name(e.p) } : undefined;
             setFeed((f) => [...f.slice(-4), { id: feedId++, text, ko, mine: e.by === myId || e.p === myId || mate(e.p), t: performance.now() }]);
-            if (mate(e.p)) say(`💔 ${name(e.p)} was knocked out!`, 'warn');
+            if (mate(e.p) && !e.back) say(`💔 ${name(e.p)} was knocked out!`, 'warn');
             if (e.by === myId && e.p !== myId) {
               sfx.ko();
               const n = meP.kos;
               say(n >= 3 ? `🔥 ${n} KOs!` : 'KNOCKED OUT!', 'ko');
             }
-            if (e.p === myId) {
+            if (e.p === myId && e.back) {
+              sfx.wrong();
+              say('🪂 Second chance! Parachuting back in…', 'warn');
+            } else if (e.p === myId) {
               sfx.wrong();
               const buddy = match.players.find((q) => q.alive && mate(q.id));
               spectate = buddy ? buddy.id : e.by >= 0 && e.by !== myId ? e.by : -1;
@@ -524,7 +532,9 @@ function MatchScreen({
       cmd.mz = cy * f + sy * s;
       cmd.jump = c.jump || k.has('Space');
       c.jump = false;
-      cmd.sprint = k.has('ShiftLeft') || k.has('ShiftRight') || Math.hypot(c.stick.x, c.stick.y) > 0.92;
+      cmd.sprint = k.has('ShiftLeft') || k.has('ShiftRight') || Math.hypot(c.stick.x, c.stick.y) > 0.8;
+      cmd.helm = c.helm;
+      c.helm = false;
       cmd.zoom = c.zoom;
       cmd.reload = c.reload;
       c.reload = false;
@@ -678,6 +688,7 @@ function MatchScreen({
           mode: p.mode,
           dive: nd && nd.in < 40 ? { name: KINDS[nd.titan].name, icon: KINDS[nd.titan].icon, in: Math.max(0, Math.ceil(nd.in)), mine: p.on === nd.titan, now: nd.diving } : null,
           cannon,
+          helm: p.drive >= 0 ? 'driving' : match.canDrive(p) >= 0 ? 'take' : null,
           dropOn: p.dropOn,
           kingSinking: match.kingSinking,
           squad:
@@ -701,6 +712,7 @@ function MatchScreen({
       if (e.code === 'Digit2') c.slot = 1;
       if (e.code === 'Digit3') c.slot = 2;
       if (e.code === 'KeyQ') c.use = 'med';
+      if (e.code === 'KeyF') c.helm = true;
       if (e.code === 'KeyE' || e.code === 'KeyC') c.use = 'juice';
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     };
@@ -873,6 +885,24 @@ function MatchScreen({
           {hud.mode === 'fly' && <div className="tt-hint">🚀 Wheee!</div>}
           {hud.cannon && <div className="tt-hint cannon">🚀 {touch ? 'Tap JUMP' : 'Press SPACE'} to fire to {hud.cannon}</div>}
           {hud.mode === 'swim' && <div className="tt-hint sea">🌊 The sea hurts! Swim to a Titan</div>}
+          {hud.helm === 'driving' && (
+            <div className="tt-hint drive">
+              <Wheel /> {touch ? 'Push the stick' : 'WASD'} to drive this Titan · {touch ? 'tap ⤒' : 'SPACE'} to jump off
+            </div>
+          )}
+          {hud.helm && (
+            <button
+              className={`tt-steer ${hud.helm}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                ctl.current.helm = true;
+              }}
+            >
+              <Wheel />
+              <span>{hud.helm === 'driving' ? 'Let go' : 'Steer'}</span>
+              {!touch && <kbd>F</kbd>}
+            </button>
+          )}
           {hud.using && <div className="tt-using">{hud.using === 'med' ? '🩹 Healing…' : '🛡️ Shield up…'} {hud.useLeft.toFixed(1)}s</div>}
           {hud.reload > 0 && (
             <div className="tt-reload">
@@ -1154,6 +1184,21 @@ function drawMap(c: HTMLCanvasElement | null, m: Match, camYaw: number, myId: nu
 }
 
 /* ---------------- phone controls ---------------- */
+
+/** A ship's steering wheel. */
+function Wheel() {
+  return (
+    <svg className="tt-wheel" viewBox="0 0 48 48" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeLinecap="round">
+        <circle cx="24" cy="24" r="13" strokeWidth="4" />
+        <circle cx="24" cy="24" r="4" strokeWidth="3" />
+        {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => (
+          <line key={a} x1="24" y1="24" x2={24 + Math.sin((a * Math.PI) / 180) * 21} y2={24 - Math.cos((a * Math.PI) / 180) * 21} strokeWidth="3.4" />
+        ))}
+      </g>
+    </svg>
+  );
+}
 
 function TouchPad({ ctl }: { ctl: Ctl }) {
   const stick = useRef<{ id: number; x: number; y: number } | null>(null);

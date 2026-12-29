@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Match, PICK, DIVE_TIMES, KING_SINK_AT, WEAPONS, rayBox, rayCylinder, type Ev } from './sim';
+import { Match, PICK, DIVE_TIMES, KING_SINK_AT, SECOND_CHANCE, WEAPONS, rayBox, rayCylinder, type Ev } from './sim';
 import { botThink } from './bots';
 import { KINDS, NO_LAND, deckAt, groundAt, makeDeck, makeTitans, toLocal, toWorld } from './world';
 import { randomAvatar } from '../game/avatar';
@@ -115,5 +115,94 @@ describe('Titans match', () => {
     expect(head?.player).toBe(b.id);
     expect(head?.head).toBe(true);
     expect(WEAPONS.storm.head).toBeGreaterThan(1);
+  });
+});
+
+describe('Titans: driving and second chances', () => {
+  /** Put a player standing on a Titan's back, right next to its wheel. */
+  const atWheel = (m: Match, ti: number, id = 0) => {
+    const p = m.players[id];
+    const h = m.helmWorld(ti);
+    p.mode = 'walk';
+    p.on = ti;
+    p.x = h.x;
+    p.z = h.z;
+    p.y = m.support(h.x, h.z).h;
+    return p;
+  };
+
+  it('a player at the wheel steers the Titan where they push, and faster', () => {
+    const m = new Match({ seed: 21, entrants: entrants(2) });
+    while (m.phase === 'pick') m.step(1 / 60);
+    const ti = m.titans.findIndex((t) => !t.deck.kind.king);
+    const t = m.titans[ti];
+    const p = atWheel(m, ti);
+    expect(m.canDrive(p)).toBe(ti);
+    p.cmd = { ...p.cmd, helm: true };
+    m.step(1 / 60);
+    expect(p.drive).toBe(ti);
+    expect(m.driver(ti)).toBe(p.id);
+    // Push the stick to the Titan's left (90° from where it heads) for a while.
+    const want = t.yaw + Math.PI / 2;
+    p.cmd = { ...p.cmd, helm: false, mx: Math.sin(want), mz: Math.cos(want) };
+    for (let i = 0; i < 60 * 12; i++) {
+      p.hp = 100;
+      m.step(1 / 60);
+    }
+    expect(p.drive).toBe(ti);
+    expect(Math.abs(Math.atan2(Math.sin(want - t.yaw), Math.cos(want - t.yaw)))).toBeLessThan(0.3);
+    expect(t.sp).toBeGreaterThan(Math.min(7.5, t.deck.kind.speed * 2.5));
+    // The driver stays at the wheel, on the Titan.
+    const spot = m.driveSpot(ti);
+    expect(Math.hypot(spot.x - p.x, spot.z - p.z)).toBeLessThan(0.05);
+    // Jumping lets go of the wheel.
+    p.cmd = { ...p.cmd, jump: true, mx: 0, mz: 0 };
+    m.step(1 / 60);
+    expect(p.drive).toBe(-1);
+    p.cmd = { ...p.cmd, jump: false };
+    m.step(1 / 60);
+    expect(t.drive).toBeNull();
+  });
+
+  it('only one player can hold a wheel', () => {
+    const m = new Match({ seed: 22, entrants: entrants(2) });
+    while (m.phase === 'pick') m.step(1 / 60);
+    const ti = m.titans.findIndex((t) => !t.deck.kind.king);
+    const a = atWheel(m, ti, 0);
+    const b = atWheel(m, ti, 1);
+    a.cmd = { ...a.cmd, helm: true };
+    m.step(1 / 60);
+    expect(a.drive).toBe(ti);
+    a.cmd = { ...a.cmd, helm: false };
+    expect(m.canDrive(b)).toBe(-1);
+  });
+
+  it('knocked out early: you parachute back in once; the next knock-out is final', () => {
+    const m = new Match({ seed: 23, entrants: entrants(3) });
+    while (m.phase === 'pick') m.step(1 / 60);
+    const p = m.players[0];
+    const evs: Ev[] = [];
+    m.hurt(p, 500, 1, false, 'shot', 'storm');
+    evs.push(...m.events);
+    expect(p.alive).toBe(true);
+    expect(p.mode).toBe('drop');
+    expect(p.hp).toBe(100);
+    expect(p.slots).toEqual(['zapper', null, null]);
+    expect(m.players[1].kos).toBe(1);
+    expect(evs.some((e) => e.t === 'ko' && e.p === 0 && e.back)).toBe(true);
+    m.hurt(p, 500, 1, false, 'shot', 'storm');
+    expect(p.alive).toBe(false);
+    expect(p.place).toBe(3);
+  });
+
+  it('a knock-out after the first 90 seconds is final', () => {
+    const m = new Match({ seed: 24, entrants: entrants(3) });
+    while (m.time < SECOND_CHANCE + 1) {
+      for (const q of m.players) q.hp = 100;
+      m.step(0.1);
+    }
+    const p = m.players.find((q) => q.alive)!;
+    m.hurt(p, 500, -1, false, 'shot', null);
+    expect(p.alive).toBe(false);
   });
 });

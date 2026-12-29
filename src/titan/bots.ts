@@ -4,7 +4,7 @@
  * swimming to the nearest one). Skill (0..1) sets how well they aim and how fast they react.
  */
 import { EYE, WEAPONS, type Match, type Player, type WeaponId } from './sim';
-import { NO_LAND, toLocal, toWorld, wrapAngle } from './world';
+import { NO_LAND, titanRadius, toLocal, toWorld, wrapAngle } from './world';
 
 interface Brain {
   think: number;
@@ -98,6 +98,7 @@ export function botThink(m: Match, p: Player, dt: number) {
   c.zoom = false;
   c.slot = -1;
   c.sprint = true;
+  c.helm = false;
 
   // In the sky: glide down onto our chosen Titan (or the nearest safe one).
   if (p.mode === 'drop' || p.mode === 'glide' || p.mode === 'fly' || p.mode === 'wait') {
@@ -130,26 +131,34 @@ export function botThink(m: Match, p: Player, dt: number) {
     // Who can we see?
     // Early on, bots are busy looting and only notice people close by (or who shoot them).
     const landedFor = m.time - (b.landedAt ?? m.time);
-    const calm = landedFor < 22 + (1 - p.skill) * 14;
-    const range = calm ? 13 : Math.min(28 + p.skill * 40, Math.max(40, ...p.slots.filter(Boolean).map((id) => WEAPONS[id as WeaponId].range * 0.9)));
+    const calm = landedFor < 45 + (1 - p.skill) * 25;
+    const range = calm ? 11 : Math.min(28 + p.skill * 40, Math.max(40, ...p.slots.filter(Boolean).map((id) => WEAPONS[id as WeaponId].range * 0.9)));
     let best: Player | null = null;
     let bestD = Infinity;
     for (const q of m.players) {
       if (!q.alive || q.id === p.id || q.mode === 'wait') continue;
       const d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
       const shotMe = q.id === p.lastHitBy && m.time - b.hurtAt < 4;
-      if ((d > range && !(shotMe && d < 70)) || d > bestD) continue;
+      // Rather pick on other computer players than on people.
+      const dd = q.bot || shotMe ? d : d * 1.35;
+      if ((d > range && !(shotMe && d < 70)) || dd > bestD) continue;
       // Notice people in front more easily than behind.
       const ang = Math.abs(wrapAngle(Math.atan2(q.x - p.x, q.z - p.z) - p.yaw));
       if (ang > 1.6 && d > 10 && !(q.id === p.lastHitBy && m.time - b.hurtAt < 4)) continue;
       if (!m.canSee(eye, { x: q.x, y: q.y + 1.2, z: q.z })) continue;
       best = q;
-      bestD = d;
+      bestD = dd;
     }
     if (best && (!foe || best.id !== foe.id)) {
       b.react = 0.75 - p.skill * 0.4 + Math.random() * 0.3;
       b.errYaw = gauss() * (0.32 - p.skill * 0.2);
       b.errPitch = gauss() * (0.16 - p.skill * 0.09);
+      // Slower and shakier against real people, so a new player gets a chance to fight back.
+      if (!best.bot) {
+        b.react += 0.45;
+        b.errYaw *= 1.6;
+        b.errPitch *= 1.6;
+      }
     }
     foe = best;
     b.target = best ? best.id : -1;
@@ -195,8 +204,23 @@ export function botThink(m: Match, p: Player, dt: number) {
   if (b.goal === 'escape') {
     const to = b.escapeTo >= 0 ? m.titans[b.escapeTo] : null;
     if (to) {
+      const here0 = p.on >= 0 ? m.titans[p.on] : null;
+      const touching = !!here0 && Math.hypot(to.x - here0.x, to.z - here0.z) < titanRadius(here0) + titanRadius(to) + 5;
       if (p.mode === 'swim') steerTo(to.x, to.z);
-      else {
+      else if (p.drive >= 0 && here0) {
+        // At the wheel: drive our Titan right up to the safe one, then let go and run across.
+        if (touching) c.helm = true;
+        else {
+          const l = Math.hypot(to.x - here0.x, to.z - here0.z) || 1;
+          mx = (to.x - here0.x) / l;
+          mz = (to.z - here0.z) / l;
+        }
+      } else if (here0 && !touching && here0.phase === 'warn' && m.driver(here0.i) < 0 && Math.hypot(m.helmWorld(here0.i).x - p.x, m.helmWorld(here0.i).z - p.z) < 16) {
+        // The wheel is close: grab it.
+        const hw = m.helmWorld(here0.i);
+        steerTo(hw.x, hw.z);
+        if (m.canDrive(p) >= 0) c.helm = true;
+      } else {
         // A cannon on this Titan, if there is one close enough; otherwise run for the edge nearest the safe Titan.
         const here = m.titans[p.on];
         let cw: { x: number; z: number } | null = null;
@@ -269,8 +293,10 @@ export function botThink(m: Match, p: Player, dt: number) {
       }
     }
   }
+  // Busy with something else: let go of the wheel.
+  if (p.drive >= 0 && b.goal !== 'escape') c.helm = true;
   // Stuck against something: hop and sidestep.
-  if (Math.hypot(p.x - b.lastX, p.z - b.lastZ) < 0.04 && (mx || mz) && p.mode === 'walk') {
+  if (Math.hypot(p.x - b.lastX, p.z - b.lastZ) < 0.04 && (mx || mz) && p.mode === 'walk' && p.drive < 0) {
     b.stuckT += dt;
     if (b.stuckT > 0.6) {
       c.jump = true;
@@ -303,7 +329,7 @@ export function botThink(m: Match, p: Player, dt: number) {
     c.yaw = wrapAngle(c.yaw + Math.max(-turn, Math.min(turn, dy)));
     c.pitch += Math.max(-turn, Math.min(turn, wantPitch - c.pitch));
     // Aim gets better the longer we track them, but never perfect (and worse far away).
-    const floor = (0.05 - p.skill * 0.035) * (1 + d / 40);
+    const floor = (0.05 - p.skill * 0.035) * (1 + d / 40) * (foe.bot ? 1 : 1.7);
     b.errYaw = b.errYaw * Math.exp(-dt * (0.4 + p.skill * 1.1)) + gauss() * floor * dt * 6;
     b.errPitch = b.errPitch * Math.exp(-dt * (0.4 + p.skill * 1.1)) + gauss() * floor * 0.5 * dt * 6;
     c.zoom = w.id === 'sky' && d > 30;

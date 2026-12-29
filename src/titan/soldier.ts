@@ -429,6 +429,8 @@ export interface SoldierPose {
   using: boolean;
   /** Seconds since knocked out (mode 'dead'). */
   deadT: number;
+  /** Driving a Titan: where the two hands hold the wheel (world). The gun is put away unless aiming. */
+  grips?: [THREE.Vector3, THREE.Vector3] | null;
 }
 
 const tmpV = new THREE.Vector3();
@@ -521,6 +523,8 @@ export class SoldierView {
     this.chute.visible = p.mode === 'glide';
     let holdGun = p.mode === 'walk' || p.mode === 'air' || p.mode === 'win';
     if (p.using) holdGun = false;
+    const driving = !!p.grips && p.aim < 0.5 && p.mode === 'walk';
+    if (driving) holdGun = false;
 
     // Movement relative to where you face.
     const c = Math.cos(p.yaw);
@@ -528,7 +532,7 @@ export class SoldierView {
     const fwd = p.vx * s + p.vz * c;
     const side = p.vx * c - p.vz * s;
     const speed = Math.hypot(p.vx, p.vz);
-    const sprint = speed > 7.2 && p.aim < 0.3;
+    const sprint = speed > 9 && p.aim < 0.3;
 
     switch (p.mode) {
       case 'walk':
@@ -702,6 +706,11 @@ export class SoldierView {
       const foreLocal = p.reload ? tmpV2.set(0.02, -0.08, 0.14) : tmpV2.copy(this.gun.fore);
       const fore = gunObj.localToWorld(foreLocal);
       this.reach(B.shL, B.armL, B.foreL, B.handL, fore, 1);
+    } else if (driving && p.grips) {
+      // Both hands on the Titan's wheel.
+      g.updateMatrixWorld(true);
+      this.reach(B.shR, B.armR, B.foreR, B.handR, tmpV.copy(p.grips[1]), -1);
+      this.reach(B.shL, B.armL, B.foreL, B.handL, tmpV2.copy(p.grips[0]), 1);
     } else if (p.mode === 'walk' && !p.using) {
       // No gun: arms swing.
       const sw = Math.sin(this.phase) * Math.min(1, speed / 6) * 0.6;

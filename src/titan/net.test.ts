@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { randomAvatar } from '../game/avatar';
 import { botThink } from './bots';
 import { Match } from './sim';
-import { MatchNet, rosterEntrants, type Roster, type Wire } from './net';
+import { MatchNet, Puppets, pack, rosterEntrants, type Roster, type Wire } from './net';
 
 /**
  * Pretend network. Each phone has its own delay to the others (far-away friends have more); a
@@ -117,7 +117,7 @@ describe('Titans online', () => {
     s.bus.lose = 0.05;
     let worst = 0;
     let checks = 0;
-    run(s, 420, (t) => {
+    run(s, 650, (t) => {
       // Now and then: does a friend's phone show the computer players about where the host has them?
       if (Math.round(t * 60) % 120 !== 0) return;
       const [host, friend] = s.devices;
@@ -152,7 +152,7 @@ describe('Titans online', () => {
     s.devices[2].wire.gone.add('p2');
     s.devices[0].wire.gone.add('p2');
     s.devices[1].wire.gone.add('p2');
-    run(s, 400);
+    run(s, 620);
     const [host, f1] = s.devices;
     expect(host.m.players[2].alive).toBe(false);
     expect(host.m.phase).toBe('over');
@@ -192,7 +192,7 @@ describe('Titans online', () => {
       if (e.k === 'hit' && e.by !== 0 && h0.m.owned[e.p]) applied += e.dmg;
       apply(e);
     };
-    run(s, 420, (t) => {
+    run(s, 650, (t) => {
       if (Math.round(t * 60) % 60 !== 0) return;
       const [host, friend] = s.devices;
       if (host.m.phase !== 'play') return;
@@ -220,4 +220,34 @@ describe('Titans online', () => {
     if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TITAN_NET_REPORT)
       console.log(`${_name}: shown ${median.toFixed(1)} m behind (worst ${gaps[gaps.length - 1].toFixed(1)} m), friends dealt ${Math.round(friendDamage)} damage (${Math.round(applied)}/${Math.round(claimed)} arrived), match ${host.m.time.toFixed(0)} s`);
   }, 120_000);
+});
+
+describe('Titans online: driving', () => {
+  it("a friend's hands on the wheel reach the host, which steers that Titan", () => {
+    const ents = [0, 1].map((i) => ({ name: `P${i}`, avatar: randomAvatar('human'), bot: false }));
+    const friend = new Match({ seed: 77, entrants: ents });
+    const host = new Match({ seed: 77, entrants: ents });
+    host.owned[1] = false;
+    while (friend.phase === 'pick') {
+      friend.step(1 / 60);
+      host.step(1 / 60);
+    }
+    const ti = friend.titans.findIndex((t) => !t.deck.kind.king);
+    const p = friend.players[1];
+    const h = friend.helmWorld(ti);
+    Object.assign(p, { mode: 'walk', on: ti, x: h.x, z: h.z, y: friend.support(h.x, h.z).h });
+    p.cmd = { ...p.cmd, helm: true };
+    friend.step(1 / 60);
+    p.cmd = { ...p.cmd, helm: false, mx: 1, mz: 0 };
+    friend.step(1 / 60);
+    expect(p.drive).toBe(ti);
+    const pup = new Puppets();
+    pup.push(1, host.time - 0.1, pack(friend, p));
+    pup.push(1, host.time, pack(friend, p));
+    pup.apply(host, () => 0);
+    expect(host.players[1].drive).toBe(ti);
+    expect(host.players[1].steerX).toBeCloseTo(1);
+    host.step(1 / 60);
+    expect(host.titans[ti].drive).not.toBeNull();
+  });
 });

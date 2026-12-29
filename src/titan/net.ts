@@ -29,7 +29,10 @@ const F_ALIVE = 1;
 const F_USING = 2;
 const F_RELOAD = 4;
 
-/** [id, on, x, y, z, yaw, pitch, mode, hp, shield, flags, weapon, kos, place, vx, vz] — on a Titan, x/y/z/yaw are on its back. */
+/**
+ * [id, on, x, y, z, yaw, pitch, mode, hp, shield, flags, weapon, kos, place, vx, vz, drive, steerX, steerZ]
+ * — on a Titan, x/y/z/yaw are on its back. drive is the Titan whose wheel they hold (-1 = none).
+ */
 export type PS = number[];
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -50,7 +53,7 @@ export function pack(m: Match, p: Player): PS {
     yaw = wrapAngle(p.yaw - t.yaw);
   }
   const flags = (p.alive ? F_ALIVE : 0) | (p.using ? F_USING : 0) | (p.reloadT > 0 ? F_RELOAD : 0);
-  return [p.id, on, r2(x), r2(y), r2(z), r3(yaw), r3(p.pitch), MODES.indexOf(p.mode), Math.ceil(p.hp), Math.ceil(p.shield), flags, WIDS.indexOf(p.slots[p.cur] ?? 'zapper'), p.kos, p.place, r2(p.vx), r2(p.vz)];
+  return [p.id, on, r2(x), r2(y), r2(z), r3(yaw), r3(p.pitch), MODES.indexOf(p.mode), Math.ceil(p.hp), Math.ceil(p.shield), flags, WIDS.indexOf(p.slots[p.cur] ?? 'zapper'), p.kos, p.place, r2(p.vx), r2(p.vz), p.alive ? p.drive : -1, r2(p.steerX), r2(p.steerZ)];
 }
 
 function valid(s: unknown): s is PS {
@@ -92,6 +95,11 @@ function place(m: Match, p: Player, a: PS, b: PS, k: number) {
   p.kos = Math.max(p.kos, b[12]);
   p.vx = b[14];
   p.vz = b[15];
+  // At a Titan's wheel: the host steers that Titan the way they push.
+  const drive = b.length > 18 ? b[16] : -1;
+  p.drive = drive >= 0 && drive < m.titans.length && t && on === drive ? drive : -1;
+  p.steerX = p.drive >= 0 ? Math.max(-1, Math.min(1, b[17])) : 0;
+  p.steerZ = p.drive >= 0 ? Math.max(-1, Math.min(1, b[18])) : 0;
 }
 
 /** Recent updates for everyone run by other phones. */
