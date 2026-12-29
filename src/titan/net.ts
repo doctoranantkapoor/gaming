@@ -23,15 +23,16 @@ export const RELAY_RATE = 6;
 
 /* ---------------- packing a player into a few numbers ---------------- */
 
-export const MODES: Mode[] = ['wait', 'drop', 'walk', 'air', 'glide', 'fly', 'swim'];
+export const MODES: Mode[] = ['wait', 'drop', 'walk', 'air', 'glide', 'fly', 'swim', 'ride'];
 const WIDS = Object.keys(WEAPONS) as WeaponId[];
 const F_ALIVE = 1;
 const F_USING = 2;
 const F_RELOAD = 4;
 
 /**
- * [id, on, x, y, z, yaw, pitch, mode, hp, shield, flags, weapon, kos, place, vx, vz, drive, steerX, steerZ]
- * — on a Titan, x/y/z/yaw are on its back. drive is the Titan whose wheel they hold (-1 = none).
+ * [id, on, x, y, z, yaw, pitch, mode, hp, shield, flags, weapon, kos, place, vx, vz, drive, steerX, steerZ, ski, skiYaw]
+ * — on a Titan, x/y/z/yaw are on its back. drive is the Titan whose wheel they hold (-1 = none);
+ * ski the jet ski they ride (-1 = none) and which way it points.
  */
 export type PS = number[];
 
@@ -53,7 +54,7 @@ export function pack(m: Match, p: Player): PS {
     yaw = wrapAngle(p.yaw - t.yaw);
   }
   const flags = (p.alive ? F_ALIVE : 0) | (p.using ? F_USING : 0) | (p.reloadT > 0 ? F_RELOAD : 0);
-  return [p.id, on, r2(x), r2(y), r2(z), r3(yaw), r3(p.pitch), MODES.indexOf(p.mode), Math.ceil(p.hp), Math.ceil(p.shield), flags, WIDS.indexOf(p.slots[p.cur] ?? 'zapper'), p.kos, p.place, r2(p.vx), r2(p.vz), p.alive ? p.drive : -1, r2(p.steerX), r2(p.steerZ)];
+  return [p.id, on, r2(x), r2(y), r2(z), r3(yaw), r3(p.pitch), MODES.indexOf(p.mode), Math.ceil(p.hp), Math.ceil(p.shield), flags, WIDS.indexOf(p.slots[p.cur] ?? 'zapper'), p.kos, p.place, r2(p.vx), r2(p.vz), p.alive ? p.drive : -1, r2(p.steerX), r2(p.steerZ), p.alive && p.mode === 'ride' ? p.ski : -1, r3(m.skis[p.ski]?.yaw ?? 0)];
 }
 
 function valid(s: unknown): s is PS {
@@ -100,7 +101,27 @@ function place(m: Match, p: Player, a: PS, b: PS, k: number) {
   p.drive = drive >= 0 && drive < m.titans.length && t && on === drive ? drive : -1;
   p.steerX = p.drive >= 0 ? Math.max(-1, Math.min(1, b[17])) : 0;
   p.steerZ = p.drive >= 0 ? Math.max(-1, Math.min(1, b[18])) : 0;
+  // On a jet ski: it goes where they go.
+  const ski = b.length > 20 && p.mode === 'ride' && b[19] >= 0 && b[19] < m.skis.length ? b[19] : -1;
+  if (p.ski >= 0 && p.ski !== ski && m.skis[p.ski]?.rider === p.id) m.skis[p.ski].rider = -1;
+  p.ski = ski;
+  if (ski >= 0) {
+    const sk = m.skis[ski];
+    const other = sk.rider >= 0 && sk.rider !== p.id ? m.players[sk.rider] : null;
+    // Two people grabbed the same ski at once: the lower number keeps it.
+    if (other && other.alive && other.ski === ski && other.id < p.id) p.ski = -1;
+    else {
+      if (other && m.owned[other.id] && other.ski === ski) m.kickOffSki(other);
+      sk.rider = p.id;
+      sk.dock = -1;
+      sk.x = p.x;
+      sk.z = p.z;
+      sk.yaw = same && a.length > 20 ? a[20] + wrapAngle(b[20] - a[20]) * k : b[20];
+      sk.v = Math.hypot(p.vx, p.vz);
+    }
+  } else if (p.mode === 'ride') p.mode = 'swim';
 }
+
 
 /** Recent updates for everyone run by other phones. */
 export class Puppets {

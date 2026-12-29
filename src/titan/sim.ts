@@ -68,7 +68,15 @@ const GLIDE_FALL = 3.6;
 const GLIDE_SPEED = 10.5;
 const SEA_Y = -0.6;
 
-export type Mode = 'wait' | 'drop' | 'walk' | 'air' | 'glide' | 'fly' | 'swim';
+export type Mode = 'wait' | 'drop' | 'walk' | 'air' | 'glide' | 'fly' | 'swim' | 'ride';
+
+/** Jet skis: top speed, how fast they pick up speed and turn, and how close you must be to hop on. */
+export const SKI_MAX = 21;
+const SKI_ACCEL = 10;
+const SKI_TURN = 2.3;
+export const SKI_REACH = 3.2;
+/** Where a rider sits (height). */
+export const SKI_SEAT = SEA_Y + 0.62;
 
 /** What a player wants to do this moment (from touch/keys, or from a bot). */
 export interface Cmd {
@@ -85,7 +93,7 @@ export interface Cmd {
   slot: -1 | 0 | 1 | 2;
   use: 'med' | 'juice' | null;
   sprint: boolean;
-  /** Take (or let go of) the Titan's steering wheel. */
+  /** Take (or let go of) the Titan's steering wheel, or hop on (or off) a jet ski. */
   helm: boolean;
 }
 export const IDLE: Cmd = { mx: 0, mz: 0, jump: false, fire: false, yaw: 0, pitch: 0, zoom: false, reload: false, slot: -1, use: null, sprint: false, helm: false };
@@ -140,9 +148,27 @@ export interface Player {
   drive: number;
   steerX: number;
   steerZ: number;
+  /** The jet ski you're riding (-1 = none). */
+  ski: number;
   cmd: Cmd;
   /** For bots: their own brain. */
   brain?: unknown;
+}
+
+/** A jet ski: parked at a Titan's edge until someone rides it, then wherever it was left. */
+export interface Ski {
+  id: number;
+  x: number;
+  z: number;
+  yaw: number;
+  /** Speed along where it points. */
+  v: number;
+  rider: number;
+  /** The Titan it's parked at (moves along with it), or -1 once it's loose. */
+  dock: number;
+  lx: number;
+  lz: number;
+  lyaw: number;
 }
 
 /* ---------------- loot ---------------- */
@@ -201,7 +227,8 @@ export type Ev =
   | { t: 'reload'; p: number }
   | { t: 'heal'; p: number; item: 'med' | 'juice' }
   | { t: 'win'; p: number }
-  | { t: 'helm'; p: number; titan: number };
+  | { t: 'helm'; p: number; titan: number }
+  | { t: 'ski'; p: number; ski: number; on: boolean };
 
 /**
  * Online play: what one device tells the others. Each device runs its own player (and the host also
@@ -265,6 +292,7 @@ export class Match {
   readonly crates: Crate[] = [];
   readonly loot: Loot[] = [];
   readonly rockets: Rocket[] = [];
+  readonly skis: Ski[] = [];
   events: Ev[] = [];
   winner = -1;
   /** Titans in the order they dive. */
@@ -300,6 +328,11 @@ export class Match {
     // Crates and what's inside them.
     for (const t of this.titans)
       for (const c of t.deck.crates) this.crates.push({ id: this.nextId++, titan: t.i, x: c.x, z: c.z, y: c.y, open: false, what: this.rollCrate() });
+    for (const t of this.titans)
+      for (const d of t.deck.docks) {
+        const w = toWorld(t, d.x, d.z);
+        this.skis.push({ id: this.skis.length, x: w.x, z: w.z, yaw: t.yaw + d.yaw, v: 0, rider: -1, dock: t.i, lx: d.x, lz: d.z, lyaw: d.yaw });
+      }
     opts.entrants.forEach((e, i) => this.players.push(this.makePlayer(i, e)));
     this.players.forEach(() => this.owned.push(true));
     this.titanNet = this.titans.map(() => null);
@@ -418,6 +451,7 @@ export class Match {
       drive: -1,
       steerX: 0,
       steerZ: 0,
+      ski: -1,
       cmd: { ...IDLE },
     };
   }
@@ -473,6 +507,23 @@ export class Match {
     if (Math.hypot(w.x - p.x, w.z - p.z) > HELM_REACH || Math.abs(w.y - p.y) > 1.6) return -1;
     if (this.driver(p.on) >= 0) return -1;
     return p.on;
+  }
+  /** The jet ski this player could hop on right now, or -1. */
+  canRide(p: Player): number {
+    if (!p.alive || p.ski >= 0 || p.drive >= 0) return -1;
+    if (p.mode !== 'walk' && p.mode !== 'swim' && p.mode !== 'air' && p.mode !== 'glide') return -1;
+    if (p.y - SEA_Y > 4.5) return -1;
+    let best = -1;
+    let bd = SKI_REACH;
+    for (const k of this.skis) {
+      if (k.rider >= 0) continue;
+      const d = Math.hypot(k.x - p.x, k.z - p.z);
+      if (d < bd) {
+        bd = d;
+        best = k.id;
+      }
+    }
+    return best;
   }
   /** Who is at this Titan's wheel (-1 = nobody). */
   driver(ti: number): number {
@@ -533,6 +584,7 @@ export class Match {
     this.time += dt;
     if (this.phase === 'pick' && this.time >= PICK) this.startDrop();
     this.stepTitans(dt);
+    this.stepSkis(dt);
     if (this.phase !== 'play') return;
     if (this.bot) for (const p of this.players) if (p.alive && p.bot && this.owned[p.id]) this.bot(this, p, dt);
     for (const p of this.players) if (p.alive && this.owned[p.id]) this.stepPlayer(p, dt);
@@ -540,6 +592,109 @@ export class Match {
     this.stepRockets(dt);
     this.pickups();
     if (this.auth) this.checkEnd();
+  }
+
+  /** Parked skis move with their Titan; loose ones drift to a stop; others' skis follow their riders. */
+  private stepSkis(dt: number) {
+    for (const k of this.skis) {
+      if (k.rider >= 0) {
+        const q = this.players[k.rider];
+        if (!q || !q.alive || q.ski !== k.id) {
+          k.rider = -1;
+          continue;
+        }
+        if (!this.owned[q.id]) {
+          k.x = q.x;
+          k.z = q.z;
+          k.v = Math.hypot(q.vx, q.vz);
+          if (k.v > 0.6) k.yaw = Math.atan2(q.vx, q.vz);
+        }
+        continue;
+      }
+      if (k.dock >= 0) {
+        const t = this.titans[k.dock];
+        if (t.phase === 'dive' || t.phase === 'gone') k.dock = -1;
+        else {
+          const w = toWorld(t, k.lx, k.lz);
+          k.x = w.x;
+          k.z = w.z;
+          k.yaw = t.yaw + k.lyaw;
+          k.v = 0;
+          continue;
+        }
+      }
+      k.v *= Math.exp(-dt * 1.5);
+      k.x += Math.sin(k.yaw) * k.v * dt;
+      k.z += Math.cos(k.yaw) * k.v * dt;
+      this.skiShore(k, dt);
+    }
+  }
+
+  /** Keep a ski off the land: a Titan swimming into it pushes it away. True if it hit something. */
+  private skiShore(k: Ski, dt: number): boolean {
+    const r = Math.hypot(k.x, k.z);
+    if (r > SEA_R - 1) {
+      k.x *= (SEA_R - 1) / r;
+      k.z *= (SEA_R - 1) / r;
+    }
+    const g = groundAt(this.titans, k.x, k.z, this.time);
+    if (g.h === NO_LAND || g.h < SEA_Y) return false;
+    const t = this.titans[g.titan];
+    const ex = k.x - t.x;
+    const ez = k.z - t.z;
+    const d = Math.hypot(ex, ez) || 1;
+    const push = Math.max(0.3, 6 * dt);
+    k.x += (ex / d) * push;
+    k.z += (ez / d) * push;
+    return true;
+  }
+
+  /** Someone else got this ski first (online): get off it. */
+  kickOffSki(p: Player) {
+    if (p.ski >= 0) this.leaveSki(p);
+  }
+
+  /** Hop on a jet ski. */
+  private mountSki(p: Player, id: number) {
+    const k = this.skis[id];
+    k.rider = p.id;
+    k.dock = -1;
+    p.ski = id;
+    p.mode = 'ride';
+    p.on = -1;
+    p.using = null;
+    p.drive = -1;
+    p.x = k.x;
+    p.z = k.z;
+    p.y = SKI_SEAT;
+    p.vy = 0;
+    this.events.push({ t: 'ski', p: p.id, ski: id, on: true });
+  }
+
+  /** Get off a jet ski: hop up (and forward, with the ski's speed), or step onto a beach. */
+  private leaveSki(p: Player, beach?: { x: number; z: number; h: number; titan: number }) {
+    const k = this.skis[p.ski];
+    if (k) {
+      k.rider = -1;
+      if (beach) k.v = 0;
+    }
+    p.ski = -1;
+    if (beach) {
+      p.x = beach.x;
+      p.z = beach.z;
+      p.y = beach.h;
+      p.vx = p.vz = p.vy = 0;
+      p.mode = 'walk';
+      p.on = beach.titan;
+    } else {
+      p.mode = 'air';
+      p.vy = JUMP;
+      p.vx = k ? Math.sin(k.yaw) * k.v * 0.55 : 0;
+      p.vz = k ? Math.cos(k.yaw) * k.v * 0.55 : 0;
+      if (k) k.v *= 0.4;
+      p.y = Math.max(p.y, SKI_SEAT + 0.2);
+    }
+    this.events.push({ t: 'ski', p: p.id, ski: k ? k.id : -1, on: false });
   }
 
   private startDrop() {
@@ -677,15 +832,24 @@ export class Match {
     }
 
     if (c.helm) {
-      if (p.drive >= 0) p.drive = -1;
+      if (p.ski >= 0) this.leaveSki(p);
+      else if (p.drive >= 0) p.drive = -1;
       else {
         const ti = this.canDrive(p);
         if (ti >= 0) {
           p.drive = ti;
           p.using = null;
           this.events.push({ t: 'helm', p: p.id, titan: ti });
+        } else {
+          const k = this.canRide(p);
+          if (k >= 0) this.mountSki(p, k);
         }
       }
+    }
+    if (p.ski >= 0 && (p.mode !== 'ride' || this.skis[p.ski]?.rider !== p.id)) {
+      if (this.skis[p.ski]?.rider === p.id) this.skis[p.ski].rider = -1;
+      p.ski = -1;
+      if (p.mode === 'ride') p.mode = 'swim';
     }
     if (p.drive >= 0) {
       const t = this.titans[p.drive];
@@ -695,8 +859,8 @@ export class Match {
     if (!p.alive) return;
     if (c.fire && !p.using && p.mode !== 'drop' && p.mode !== 'wait' && p.mode !== 'fly') this.fire(p);
 
-    // The cold sea.
-    if (p.mode === 'swim') {
+    // The cold sea (on a jet ski you stay dry, until the very end).
+    if (p.mode === 'swim' || (p.mode === 'ride' && this.time > RUSH_AT)) {
       const drain = this.time > RUSH_AT ? 14 : 5;
       this.hurt(p, drain * dt, p.lastHitBy, false, 'sea', null, true);
     }
@@ -728,6 +892,10 @@ export class Match {
         p.on = p.drive;
         return;
       }
+    }
+    if (p.mode === 'ride' && p.ski >= 0) {
+      this.ride(p, mx, mz, len, dt);
+      return;
     }
     switch (p.mode) {
       case 'wait':
@@ -864,6 +1032,56 @@ export class Match {
     }
   }
 
+  /** Riding a jet ski: the stick says where to go; it leans into turns, and runs up onto beaches. */
+  private ride(p: Player, mx: number, mz: number, len: number, dt: number) {
+    const k = this.skis[p.ski];
+    if (p.cmd.jump) {
+      this.leaveSki(p);
+      return;
+    }
+    let target = 0;
+    let dy = 0;
+    if (len > 0.15) {
+      const want = Math.atan2(mx, mz);
+      dy = wrapAngle(want - k.yaw);
+      const rate = SKI_TURN * (0.55 + 0.45 * Math.min(1, Math.abs(k.v) / 8));
+      k.yaw = wrapAngle(k.yaw + Math.max(-rate * dt, Math.min(rate * dt, dy)));
+      target = SKI_MAX * len * Math.max(0.3, Math.cos(Math.min(1.45, Math.abs(dy))));
+    }
+    const acc = target > k.v ? SKI_ACCEL : 7;
+    k.v += Math.max(-acc * dt, Math.min(acc * dt, target - k.v));
+    const fx = Math.sin(k.yaw);
+    const fz = Math.cos(k.yaw);
+    k.x += fx * k.v * dt;
+    k.z += fz * k.v * dt;
+    // The nose runs into land: a low beach you drive up onto (and hop off); a high side you bounce off.
+    const nose = groundAt(this.titans, k.x + fx * 1.3, k.z + fz * 1.3, this.time);
+    if (nose.h !== NO_LAND && nose.h > SEA_Y + 0.05) {
+      if (nose.h < SEA_Y + 3.2 && len > 0.3 && Math.abs(dy) < 1.0) {
+        const bx = k.x + fx * 1.9;
+        const bz = k.z + fz * 1.9;
+        const g = this.support(bx, bz, nose.h + 1.5);
+        k.x -= fx * 0.8;
+        k.z -= fz * 0.8;
+        if (g.h !== NO_LAND && g.h > SEA_Y) {
+          this.leaveSki(p, { x: bx, z: bz, h: g.h, titan: g.titan });
+          return;
+        }
+      }
+      k.x -= fx * k.v * dt * 1.5;
+      k.z -= fz * k.v * dt * 1.5;
+      k.v = -Math.abs(k.v) * 0.3;
+    }
+    if (this.skiShore(k, dt)) k.v *= 0.6;
+    p.x = k.x;
+    p.z = k.z;
+    p.y = SKI_SEAT;
+    p.vx = fx * k.v;
+    p.vz = fz * k.v;
+    p.vy = 0;
+    p.on = -1;
+  }
+
   /** Jumping up inside a building: bump your head on the ceiling. */
   private ceiling(p: Player, oy: number) {
     for (const t of this.titans) {
@@ -976,10 +1194,10 @@ export class Match {
     const ps = this.players;
     for (let i = 0; i < ps.length; i++) {
       const a = ps[i];
-      if (!a.alive || a.mode === 'wait') continue;
+      if (!a.alive || a.mode === 'wait' || a.mode === 'ride') continue;
       for (let j = i + 1; j < ps.length; j++) {
         const b = ps[j];
-        if (!b.alive || b.mode === 'wait' || Math.abs(a.y - b.y) > 1.6) continue;
+        if (!b.alive || b.mode === 'wait' || b.mode === 'ride' || Math.abs(a.y - b.y) > 1.6) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const d = Math.hypot(dx, dz);
@@ -1253,6 +1471,10 @@ export class Match {
   private knockOut(q: Player, by: number, how: KoHow, w: WeaponId | null) {
     // Early on, a knock-out isn't the end: you drop your stuff and parachute back in (once).
     const back = how !== 'left' && this.phase === 'play' && this.time < SECOND_CHANCE && q.comebacks === 0;
+    if (q.ski >= 0) {
+      if (this.skis[q.ski]?.rider === q.id) this.skis[q.ski].rider = -1;
+      q.ski = -1;
+    }
     if (!back) {
       q.alive = false;
       q.hp = 0;

@@ -250,4 +250,45 @@ describe('Titans online: driving', () => {
     host.step(1 / 60);
     expect(host.titans[ti].drive).not.toBeNull();
   });
+
+  it("a friend on a jet ski: the others see them riding it, and the ski goes where they go", () => {
+    const ents = [0, 1].map((i) => ({ name: `P${i}`, avatar: randomAvatar('human'), bot: false }));
+    const friend = new Match({ seed: 78, entrants: ents });
+    const host = new Match({ seed: 78, entrants: ents });
+    host.owned[1] = false;
+    while (friend.phase === 'pick') {
+      friend.step(1 / 60);
+      host.step(1 / 60);
+    }
+    const p = friend.players[1];
+    const k = friend.skis[0];
+    Object.assign(p, { mode: 'swim', on: -1, x: k.x + 1, z: k.z, y: -0.6 });
+    p.cmd = { ...p.cmd, helm: true };
+    friend.step(1 / 60);
+    p.cmd = { ...p.cmd, helm: false, mx: Math.sin(k.yaw), mz: Math.cos(k.yaw) };
+    const pup = new Puppets();
+    for (let i = 0; i < 90; i++) {
+      friend.step(1 / 60);
+      host.step(1 / 60);
+      if (i % 4 === 0) pup.push(1, host.time, pack(friend, p));
+      pup.apply(host, () => 0.05);
+    }
+    expect(p.mode).toBe('ride');
+    expect(host.players[1].mode).toBe('ride');
+    expect(host.players[1].ski).toBe(0);
+    expect(host.skis[0].rider).toBe(1);
+    expect(Math.hypot(host.skis[0].x - p.x, host.skis[0].z - p.z)).toBeLessThan(3);
+    // They hop off: the ski is free again on the host too.
+    p.cmd = { ...p.cmd, helm: true };
+    friend.step(1 / 60);
+    p.cmd = { ...p.cmd, helm: false };
+    for (let i = 0; i < 12; i++) {
+      friend.step(1 / 60);
+      host.step(1 / 60);
+      if (i % 4 === 0) pup.push(1, host.time, pack(friend, p));
+      pup.apply(host, () => 0);
+    }
+    expect(host.players[1].ski).toBe(-1);
+    expect(host.skis[0].rider).toBe(-1);
+  });
 });

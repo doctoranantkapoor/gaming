@@ -117,6 +117,25 @@ export function botThink(m: Match, p: Player, dt: number) {
     return;
   }
 
+  // On a jet ski: head for a safe Titan and run up onto its beach.
+  if (p.mode === 'ride') {
+    let ti = b.escapeTo;
+    if (ti < 0 || !m.safe(ti)) ti = b.escapeTo = nearestSafe(m, p);
+    if (ti >= 0) {
+      const t = m.titans[ti];
+      steer(c, t.x - p.x, t.z - p.z, 1);
+    }
+    // Stuck against a high side: hop off and climb up.
+    if (Math.hypot(p.vx, p.vz) < 1.2) {
+      b.stuckT += dt;
+      if (b.stuckT > 1.5) {
+        c.jump = true;
+        b.stuckT = 0;
+      }
+    } else b.stuckT = 0;
+    return;
+  }
+
   if (b.landedAt === undefined) b.landedAt = m.time;
   if (p.hp + p.shield < b.hp - 0.5) b.hurtAt = m.time;
   b.hp = p.hp + p.shield;
@@ -217,8 +236,14 @@ export function botThink(m: Match, p: Player, dt: number) {
     if (to) {
       const here0 = p.on >= 0 ? m.titans[p.on] : null;
       const touching = !!here0 && Math.hypot(to.x - here0.x, to.z - here0.z) < titanRadius(here0) + titanRadius(to) + 5;
-      if (p.mode === 'swim') steerTo(to.x, to.z);
-      else if (p.drive >= 0 && here0) {
+      const ski = nearSki(m, p, p.mode === 'swim' ? 25 : 32);
+      if (p.mode === 'swim') {
+        // In the water: a jet ski close by beats swimming.
+        if (ski) {
+          steerTo(ski.x, ski.z);
+          if (m.canRide(p) >= 0) c.helm = true;
+        } else steerTo(to.x, to.z);
+      } else if (p.drive >= 0 && here0) {
         // At the wheel: drive our Titan right up to the safe one, then let go and run across.
         if (touching) c.helm = true;
         else {
@@ -226,6 +251,10 @@ export function botThink(m: Match, p: Player, dt: number) {
           mx = (to.x - here0.x) / l;
           mz = (to.z - here0.z) / l;
         }
+      } else if (ski && !touching) {
+        // A jet ski at the edge: run to it and hop on.
+        walkTo(ski.x, ski.z);
+        if (m.canRide(p) >= 0) c.helm = true;
       } else if (here0 && !touching && here0.phase === 'warn' && m.driver(here0.i) < 0 && Math.hypot(m.helmWorld(here0.i).x - p.x, m.helmWorld(here0.i).z - p.z) < 16) {
         // The wheel is close: grab it.
         const hw = m.helmWorld(here0.i);
@@ -550,6 +579,22 @@ function through(d: { x: number; z: number; nx: number; nz: number }, me: P2, di
   if (s > 0.35) return then ?? { x: d.x + nx * 1.7, z: d.z + nz * 1.7 };
   if (lat > 0.3 && s < -0.25) return { x: d.x - nx * 0.9, z: d.z - nz * 0.9 };
   return { x: d.x + nx * 1.7, z: d.z + nz * 1.7 };
+}
+
+/** The nearest free jet ski within reach (parked at our Titan, or loose in the water). */
+function nearSki(m: Match, p: Player, r: number): { x: number; z: number } | null {
+  let best: { x: number; z: number } | null = null;
+  let bd = r;
+  for (const k of m.skis) {
+    if (k.rider >= 0) continue;
+    if (k.dock >= 0 && k.dock !== p.on && p.mode !== 'swim') continue;
+    const d = Math.hypot(k.x - p.x, k.z - p.z);
+    if (d < bd) {
+      bd = d;
+      best = k;
+    }
+  }
+  return best;
 }
 
 /** The nearest Titan that isn't diving (the King if nothing else). */

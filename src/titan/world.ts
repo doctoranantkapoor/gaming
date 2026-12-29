@@ -125,6 +125,8 @@ export interface Deck {
   helm: Spot;
   /** Houses (and the King's tower) you can walk into. */
   buildings: Building[];
+  /** Where jet skis are parked in the water at the edge (and which way they point: out to sea). */
+  docks: { x: number; z: number; yaw: number }[];
   /** Roughly how far from its middle the land reaches (for quick checks). */
   reach: number;
 }
@@ -528,7 +530,7 @@ export function makeDeck(k: Kind, seed: number): Deck {
   const nz = Math.ceil(k.L) + 1;
   const h = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = deckHeight(k, -hx + i, -hz + j, seed);
-  const deck: Deck = { kind: k, hx, hz, nx, nz, h, obstacles: [], crates: [], cannons: [], helm: { x: 0, z: 0, y: 0 }, buildings: [], reach: Math.max(hx, hz) };
+  const deck: Deck = { kind: k, hx, hz, nx, nz, h, obstacles: [], crates: [], cannons: [], helm: { x: 0, z: 0, y: 0 }, buildings: [], docks: [], reach: Math.max(hx, hz) };
   const at = (x: number, z: number) => deckAt(deck, x, z);
   deck.helm = { x: 0, z: hz * HELM_Z, y: at(0, hz * HELM_Z) };
   const ell = (x: number, z: number) => (x / hx) ** 2 + (z / hz) ** 2;
@@ -612,6 +614,26 @@ export function makeDeck(k: Kind, seed: number): Deck {
   for (let t = 0; deck.crates.length < k.crates && t < 400; t++) {
     const p = randIn(0.8);
     if (free(p.x, p.z, 1) && slope(p.x, p.z, 1) < 2) deck.crates.push({ x: p.x, z: p.z, y: at(p.x, p.z) });
+  }
+  // Jet skis in the water off the low edges: by the tail on both sides, and one up front.
+  const want = k.king ? [0.62, 1.38, 0.88, 1.12].map((f) => f * Math.PI) : [0.75 * Math.PI, 1.25 * Math.PI, 1.82 * Math.PI];
+  for (const a of want) {
+    const dx = Math.sin(a);
+    const dz = Math.cos(a);
+    let lr = 0;
+    const big = Math.max(hx, hz);
+    for (let r = 0; r < big * 1.2; r += 0.25) {
+      const v = at((dx * r * hx) / big, (dz * r * hz) / big);
+      if (v === NO_LAND || v < -0.6) break;
+      lr = r;
+    }
+    const ex = (dx * lr * hx) / big;
+    const ez = (dz * lr * hz) / big;
+    // Straight out from the shore (the ellipse's normal there), a couple of metres into the water.
+    const nx = ex / (hx * hx);
+    const nz = ez / (hz * hz);
+    const nl = Math.hypot(nx, nz) || 1;
+    deck.docks.push({ x: ex + (nx / nl) * 2.6, z: ez + (nz / nl) * 2.6, yaw: Math.atan2(nx, nz) });
   }
   return deck;
 }

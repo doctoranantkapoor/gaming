@@ -389,3 +389,115 @@ describe('Titans: buildings you can walk into', () => {
     expect(local().y).toBeCloseTo(b.floor, 1);
   });
 });
+
+describe('Titans: jet skis', () => {
+  const setup = (seed = 41) => {
+    const m = new Match({ seed, entrants: entrants(2) });
+    while (m.phase === 'pick') m.step(1 / 60);
+    for (const t of m.titans) (t as { diveAt: number }).diveAt = Infinity;
+    m.players[1].mode = 'wait';
+    return { m, p: m.players[0] };
+  };
+  const press = (m: Match, p: Match['players'][0], c: Partial<Match['players'][0]['cmd']>) => {
+    p.cmd = { ...p.cmd, ...c };
+    m.step(1 / 60);
+    p.cmd = { ...p.cmd, helm: false, jump: false };
+  };
+
+  it('every Titan has jet skis parked in the water by its edge, and they move with it', () => {
+    const { m } = setup();
+    for (const t of m.titans) {
+      const mine = m.skis.filter((k) => k.dock === t.i);
+      expect(mine.length).toBeGreaterThanOrEqual(3);
+      for (const k of mine) {
+        const g = groundAt(m.titans, k.x, k.z, m.time);
+        expect(g.h === NO_LAND || g.h < -0.6).toBe(true);
+        // Close to the shore: a few steps from land.
+        const l = toLocal(t, k.x, k.z);
+        let near = false;
+        for (let r = 0.5; r < 4.5; r += 0.5)
+          for (let a = 0; a < Math.PI * 2; a += 0.2) if (deckAt(t.deck, l.x + Math.sin(a) * r, l.z + Math.cos(a) * r) !== NO_LAND) near = true;
+        expect(near).toBe(true);
+      }
+    }
+    const k = m.skis[0];
+    const t = m.titans[k.dock];
+    const before = toLocal(t, k.x, k.z);
+    for (let i = 0; i < 300; i++) m.step(1 / 60);
+    const after = toLocal(t, k.x, k.z);
+    expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeLessThan(0.01);
+  });
+
+  it('hop on from the shore, race to another Titan fast and dry, and run up onto its beach', () => {
+    const { m, p } = setup();
+    const from = m.titans.findIndex((t) => !t.deck.kind.king);
+    const k = m.skis.find((q) => q.dock === from)!;
+    const king = m.titans.find((t) => t.deck.kind.king)!;
+    Object.assign(p, { mode: 'swim', on: -1, x: k.x + 1.5, z: k.z, y: -0.6, hp: 100 });
+    press(m, p, { helm: true });
+    expect(p.mode).toBe('ride');
+    expect(p.ski).toBe(k.id);
+    const start = m.time;
+    let top = 0;
+    for (let i = 0; i < 60 * 30 && p.mode === 'ride'; i++) {
+      const dx = king.x - p.x;
+      const dz = king.z - p.z;
+      const d = Math.hypot(dx, dz);
+      p.cmd = { ...p.cmd, mx: dx / d, mz: dz / d };
+      m.step(1 / 60);
+      top = Math.max(top, Math.hypot(p.vx, p.vz));
+    }
+    expect(top).toBeGreaterThan(18);
+    expect(p.mode).toBe('walk');
+    expect(p.on).toBe(king.i);
+    expect(p.hp).toBe(100);
+    expect(m.time - start).toBeLessThan(15);
+    // The ski stays at the shore for the next person.
+    expect(k.rider).toBe(-1);
+    expect(Math.hypot(k.x - p.x, k.z - p.z)).toBeLessThan(6);
+  });
+
+  it('jump off into the sea, climb back on; only one rider per ski; a knock-out frees the ski', () => {
+    const { m, p } = setup();
+    const k = m.skis[2];
+    // A loose ski out in open water, well away from every Titan.
+    let spot = { x: 0, z: 0 };
+    for (let a = 0; a < Math.PI * 2; a += 0.1) {
+      const c = { x: Math.sin(a) * 235, z: Math.cos(a) * 235 };
+      if (m.titans.every((t) => Math.hypot(t.x - c.x, t.z - c.z) > t.deck.reach + 30)) spot = c;
+    }
+    Object.assign(k, { dock: -1, x: spot.x, z: spot.z, v: 0 });
+    Object.assign(p, { mode: 'swim', on: -1, x: k.x, z: k.z + 1, y: -0.6 });
+    press(m, p, { helm: true });
+    expect(p.mode).toBe('ride');
+    press(m, p, { jump: true });
+    expect(p.ski).toBe(-1);
+    expect(p.mode).toBe('air');
+    for (let i = 0; i < 90; i++) m.step(1 / 60);
+    expect(p.mode).toBe('swim');
+    const q = m.players[1];
+    Object.assign(q, { mode: 'swim', on: -1, x: k.x - 1, z: k.z, y: -0.6, alive: true });
+    press(m, q, { helm: true });
+    expect(q.ski).toBe(k.id);
+    Object.assign(p, { x: k.x + 1, z: k.z });
+    press(m, p, { helm: true });
+    expect(p.ski).not.toBe(k.id);
+    ;(m as unknown as { time: number }).time = SECOND_CHANCE + 1;
+    q.hp = 1;
+    q.shield = 0;
+    (m as unknown as { hurt: (...a: unknown[]) => void }).hurt(q, 50, p.id, false, 'shot', 'zapper');
+    expect(q.alive).toBe(false);
+    expect(k.rider).toBe(-1);
+  });
+
+  it("when a Titan dives, its parked skis float free (so you can still grab one)", () => {
+    const { m } = setup();
+    const ti = m.titans.findIndex((t) => !t.deck.kind.king);
+    (m.titans[ti] as { diveAt: number }).diveAt = m.time + 0.1;
+    for (let i = 0; i < 60 * 3; i++) m.step(1 / 60);
+    const mine = m.skis.filter((k) => k.lx !== 0 && m.titans[ti].deck.docks.some((d) => d.x === k.lx && d.z === k.lz));
+    expect(mine.length).toBeGreaterThan(0);
+    for (const k of mine) expect(k.dock).toBe(-1);
+  });
+});
+
