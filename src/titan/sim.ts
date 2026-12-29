@@ -1,0 +1,1179 @@
+/**
+ * One Titans match: up to 16 players drop onto six giant creatures, loot blasters, and fight.
+ * Every so often a Titan dives under the sea, so players must glide or fire a cannon to another one.
+ * At the end the King Titan slowly sinks. The last player standing wins.
+ *
+ * Pure game rules, no drawing: the same code runs the match on a phone, in tests and (later) on the
+ * host of an online match.
+ */
+import { KINDS, NO_LAND, SEA_R, deckAt, dirToLocal, groundAt, moveTitans, rng, titanLift, toLocal, toWorld, type Titan, makeTitans } from './world';
+import type { Avatar } from '../game/avatar';
+
+/* ---------------- weapons ---------------- */
+
+export type WeaponId = 'zapper' | 'buzz' | 'storm' | 'thunder' | 'sky' | 'boom';
+
+export interface Weapon {
+  id: WeaponId;
+  name: string;
+  icon: string;
+  color: string;
+  /** Damage per hit (per pellet for the shotgun). */
+  dmg: number;
+  pellets: number;
+  /** Aim wobble in radians. */
+  spread: number;
+  /** Shots per second. */
+  rate: number;
+  mag: number;
+  reload: number;
+  range: number;
+  /** Spare ammo you get when you pick it up. */
+  ammo: number;
+  head: number;
+  tier: number;
+  rocket?: boolean;
+  scope?: number;
+}
+
+export const WEAPONS: Record<WeaponId, Weapon> = {
+  zapper: { id: 'zapper', name: 'Zapper', icon: '🔫', color: '#7df9ff', dmg: 14, pellets: 1, spread: 0.014, rate: 3.6, mag: 12, reload: 1.1, range: 70, ammo: Infinity, head: 1.6, tier: 0 },
+  buzz: { id: 'buzz', name: 'Buzz SMG', icon: '🐝', color: '#ffd43b', dmg: 9, pellets: 1, spread: 0.04, rate: 10, mag: 32, reload: 1.7, range: 45, ammo: 96, head: 1.5, tier: 1 },
+  storm: { id: 'storm', name: 'Storm Rifle', icon: '⚡', color: '#4dabf7', dmg: 14, pellets: 1, spread: 0.02, rate: 6.5, mag: 30, reload: 2, range: 95, ammo: 90, head: 1.7, tier: 2 },
+  thunder: { id: 'thunder', name: 'Thunder Shotgun', icon: '💥', color: '#ff922b', dmg: 11, pellets: 8, spread: 0.085, rate: 1.15, mag: 6, reload: 2.3, range: 26, ammo: 18, head: 1.5, tier: 2 },
+  sky: { id: 'sky', name: 'Sky Sniper', icon: '🎯', color: '#b197fc', dmg: 72, pellets: 1, spread: 0.06, rate: 0.75, mag: 5, reload: 2.6, range: 280, ammo: 10, head: 2, tier: 3, scope: 3.2 },
+  boom: { id: 'boom', name: 'Boom Tube', icon: '🚀', color: '#ff6b6b', dmg: 85, pellets: 1, spread: 0.01, rate: 0.6, mag: 1, reload: 2.2, range: 160, ammo: 4, head: 1, tier: 3, rocket: true },
+};
+export const LOOT_WEAPONS: [WeaponId, number][] = [
+  ['buzz', 30],
+  ['storm', 28],
+  ['thunder', 20],
+  ['sky', 11],
+  ['boom', 7],
+];
+
+/* ---------------- players ---------------- */
+
+export const EYE = 1.45;
+export const BODY_H = 1.8;
+export const BODY_R = 0.45;
+export const MAX_HP = 100;
+export const MAX_SHIELD = 100;
+export const RUN = 6.6;
+export const SPRINT = 8.4;
+export const SWIM = 3.4;
+export const GRAVITY = 24;
+export const JUMP = 8.6;
+const GLIDE_FALL = 3.6;
+const GLIDE_SPEED = 10.5;
+const SEA_Y = -0.6;
+
+export type Mode = 'wait' | 'drop' | 'walk' | 'air' | 'glide' | 'fly' | 'swim';
+
+/** What a player wants to do this moment (from touch/keys, or from a bot). */
+export interface Cmd {
+  /** Move direction in the world (length up to 1). */
+  mx: number;
+  mz: number;
+  jump: boolean;
+  fire: boolean;
+  /** Where you are aiming. */
+  yaw: number;
+  pitch: number;
+  zoom: boolean;
+  reload: boolean;
+  slot: -1 | 0 | 1 | 2;
+  use: 'med' | 'juice' | null;
+  sprint: boolean;
+}
+export const IDLE: Cmd = { mx: 0, mz: 0, jump: false, fire: false, yaw: 0, pitch: 0, zoom: false, reload: false, slot: -1, use: null, sprint: false };
+
+export interface Player {
+  id: number;
+  name: string;
+  avatar: Avatar;
+  bot: boolean;
+  /** 0..1, how good a bot is. */
+  skill: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  pitch: number;
+  mode: Mode;
+  /** Titan under your feet (or -1). */
+  on: number;
+  hp: number;
+  shield: number;
+  alive: boolean;
+  /** Final place (1 = winner); 0 while still in. */
+  place: number;
+  kos: number;
+  damage: number;
+  slots: [WeaponId, WeaponId | null, WeaponId | null];
+  cur: 0 | 1 | 2;
+  mag: [number, number, number];
+  spare: [number, number, number];
+  fireCd: number;
+  reloadT: number;
+  meds: number;
+  juices: number;
+  useT: number;
+  using: 'med' | 'juice' | null;
+  cannonCd: number;
+  /** Which Titan to drop onto at the start. */
+  dropOn: number;
+  lastHitBy: number;
+  cmd: Cmd;
+  /** For bots: their own brain. */
+  brain?: unknown;
+}
+
+/* ---------------- loot ---------------- */
+
+export type What = { w: WeaponId; ammo: number } | { item: 'med' | 'juice'; n: number } | { ammo: number };
+
+export interface Crate {
+  id: number;
+  titan: number;
+  x: number;
+  z: number;
+  y: number;
+  open: boolean;
+  what: What[];
+}
+export interface Loot {
+  id: number;
+  titan: number;
+  /** Local position on its Titan (or world position when titan is -1, floating in the sea). */
+  x: number;
+  z: number;
+  y: number;
+  what: What;
+  taken: boolean;
+  /** Who dropped it (they can't grab it straight back) and until when. */
+  from: number;
+  fromUntil: number;
+}
+export interface Rocket {
+  id: number;
+  by: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+}
+
+export type KoHow = 'shot' | 'boom' | 'sea';
+
+export type Ev =
+  | { t: 'shot'; p: number; w: WeaponId; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; hit: 0 | 1 | 2 }
+  | { t: 'hit'; p: number; by: number; dmg: number; head: boolean; shield: boolean }
+  | { t: 'ko'; p: number; by: number; how: KoHow; w: WeaponId | null }
+  | { t: 'boom'; x: number; y: number; z: number }
+  | { t: 'pick'; p: number; text: string }
+  | { t: 'crate'; id: number }
+  | { t: 'cannon'; p: number; to: number }
+  | { t: 'warn'; titan: number }
+  | { t: 'dive'; titan: number }
+  | { t: 'kingSink' }
+  | { t: 'land'; p: number }
+  | { t: 'splash'; p: number }
+  | { t: 'reload'; p: number }
+  | { t: 'heal'; p: number; item: 'med' | 'juice' }
+  | { t: 'win'; p: number };
+
+/* ---------------- the match ---------------- */
+
+export interface Entrant {
+  name: string;
+  avatar: Avatar;
+  bot: boolean;
+  skill?: number;
+}
+
+/** Seconds to choose where to drop. */
+export const PICK = 8;
+export const WARN = 15;
+/** When each Titan dives (seconds into the match), in order. */
+export const DIVE_TIMES = [PICK + 64, PICK + 104, PICK + 140, PICK + 172, PICK + 200];
+export const KING_SINK_AT = PICK + 226;
+const KING_SINK_SPEED = 0.2;
+const RUSH_AT = KING_SINK_AT + 120;
+
+export type Bot = (m: Match, p: Player, dt: number) => void;
+
+export class Match {
+  time = 0;
+  phase: 'pick' | 'play' | 'over' = 'pick';
+  readonly titans: Titan[];
+  readonly players: Player[] = [];
+  readonly crates: Crate[] = [];
+  readonly loot: Loot[] = [];
+  readonly rockets: Rocket[] = [];
+  events: Ev[] = [];
+  winner = -1;
+  /** Titans in the order they dive. */
+  readonly diveOrder: number[];
+  kingSinking = false;
+  private R: () => number;
+  private nextId = 1;
+  private bot: Bot | null;
+
+  constructor(opts: { seed: number; entrants: Entrant[]; bot?: Bot }) {
+    this.R = rng(opts.seed ^ 0xa11ce);
+    this.bot = opts.bot ?? null;
+    this.titans = makeTitans(opts.seed);
+    const others = this.titans.filter((t) => !t.deck.kind.king).map((t) => t.i);
+    for (let i = others.length - 1; i > 0; i--) {
+      const j = Math.floor(this.R() * (i + 1));
+      [others[i], others[j]] = [others[j], others[i]];
+    }
+    this.diveOrder = others;
+    others.forEach((ti, n) => (this.titans[ti].diveAt = DIVE_TIMES[n] ?? Infinity));
+    // Crates and what's inside them.
+    for (const t of this.titans)
+      for (const c of t.deck.crates) this.crates.push({ id: this.nextId++, titan: t.i, x: c.x, z: c.z, y: c.y, open: false, what: this.rollCrate() });
+    opts.entrants.forEach((e, i) => this.players.push(this.makePlayer(i, e)));
+  }
+
+  private rollCrate(): What[] {
+    const R = this.R;
+    const out: What[] = [];
+    const roll = R();
+    if (roll < 0.58) {
+      let pick = R() * LOOT_WEAPONS.reduce((s, [, w]) => s + w, 0);
+      let w: WeaponId = 'buzz';
+      for (const [id, wt] of LOOT_WEAPONS) {
+        if ((pick -= wt) <= 0) {
+          w = id;
+          break;
+        }
+      }
+      out.push({ w, ammo: WEAPONS[w].ammo });
+    } else if (roll < 0.78) out.push({ item: 'med', n: 2 });
+    else if (roll < 0.95) out.push({ item: 'juice', n: 2 });
+    else out.push({ ammo: 1 });
+    if (R() < 0.35) out.push(R() < 0.5 ? { item: 'med', n: 1 } : { item: 'juice', n: 1 });
+    return out;
+  }
+
+  private makePlayer(id: number, e: Entrant): Player {
+    // Default drop: a random Titan (bigger ones more often).
+    const weights = this.titans.map((t) => t.deck.hx * t.deck.hz);
+    let pick = this.R() * weights.reduce((a, b) => a + b, 0);
+    let dropOn = 0;
+    for (let i = 0; i < weights.length; i++) if ((pick -= weights[i]) <= 0) {
+      dropOn = i;
+      break;
+    }
+    return {
+      id,
+      name: e.name,
+      avatar: e.avatar,
+      bot: e.bot,
+      skill: e.skill ?? 0.5,
+      x: 0,
+      y: 120,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw: 0,
+      pitch: 0,
+      mode: 'wait',
+      on: -1,
+      hp: MAX_HP,
+      shield: 0,
+      alive: true,
+      place: 0,
+      kos: 0,
+      damage: 0,
+      slots: ['zapper', null, null],
+      cur: 0,
+      mag: [WEAPONS.zapper.mag, 0, 0],
+      spare: [Infinity, 0, 0],
+      fireCd: 0,
+      reloadT: 0,
+      meds: 1,
+      juices: 0,
+      useT: 0,
+      using: null,
+      cannonCd: 0,
+      dropOn,
+      lastHitBy: -1,
+      cmd: { ...IDLE },
+    };
+  }
+
+  /* ---------------- helpers anyone can use ---------------- */
+
+  alive(): Player[] {
+    return this.players.filter((p) => p.alive);
+  }
+  crateWorld(c: Crate): { x: number; y: number; z: number } {
+    const t = this.titans[c.titan];
+    const w = toWorld(t, c.x, c.z);
+    return { x: w.x, y: c.y + titanLift(t, this.time), z: w.z };
+  }
+  lootWorld(l: Loot): { x: number; y: number; z: number } {
+    if (l.titan < 0) return { x: l.x, y: SEA_Y + 0.3, z: l.z };
+    const t = this.titans[l.titan];
+    const w = toWorld(t, l.x, l.z);
+    return { x: w.x, y: l.y + titanLift(t, this.time), z: w.z };
+  }
+  cannonWorld(ti: number, ci: number): { x: number; y: number; z: number } {
+    const t = this.titans[ti];
+    const c = t.deck.cannons[ci];
+    const w = toWorld(t, c.x, c.z);
+    return { x: w.x, y: c.y + titanLift(t, this.time), z: w.z };
+  }
+  /** Ground (or roof, or rock top) under a point. */
+  support(x: number, z: number): { h: number; titan: number } {
+    const g = groundAt(this.titans, x, z, this.time);
+    if (g.titan < 0) return g;
+    const t = this.titans[g.titan];
+    const l = toLocal(t, x, z);
+    const lift = titanLift(t, this.time);
+    let h = g.h;
+    for (const o of t.deck.obstacles) {
+      if (o.kind === 'house' || o.kind === 'tower') {
+        if (Math.abs(l.x - o.x) < o.w / 2 && Math.abs(l.z - o.z) < o.d / 2) h = Math.max(h, o.y + o.h + lift);
+      } else if (o.kind === 'rock') {
+        const d = Math.hypot(l.x - o.x, l.z - o.z);
+        if (d < o.r * 0.85) h = Math.max(h, o.y + o.h * Math.sqrt(1 - (d / o.r) ** 2) + lift);
+      }
+    }
+    return { h, titan: g.titan };
+  }
+  /** Is this Titan safe to be on (not diving)? */
+  safe(ti: number): boolean {
+    const t = this.titans[ti];
+    return t.phase === 'roam';
+  }
+  /** Seconds until the next dive warning or dive, for the HUD. */
+  nextDive(): { titan: number; in: number; diving: boolean } | null {
+    let best: { titan: number; in: number; diving: boolean } | null = null;
+    for (const t of this.titans) {
+      if (t.phase === 'gone' || !isFinite(t.diveAt)) continue;
+      const left = t.diveAt - this.time;
+      if (t.phase === 'dive') continue;
+      if (!best || left < best.in) best = { titan: t.i, in: left, diving: t.phase === 'warn' };
+    }
+    return best;
+  }
+
+  /* ---------------- running the match ---------------- */
+
+  step(dt: number) {
+    if (this.phase === 'over') {
+      this.time += dt;
+      moveTitans(this.titans, dt, this.time, this.R);
+      return;
+    }
+    this.time += dt;
+    if (this.phase === 'pick' && this.time >= PICK) this.startDrop();
+    this.stepTitans(dt);
+    if (this.phase !== 'play') return;
+    if (this.bot) for (const p of this.players) if (p.alive && p.bot) this.bot(this, p, dt);
+    for (const p of this.players) if (p.alive) this.stepPlayer(p, dt);
+    this.separate();
+    this.stepRockets(dt);
+    this.pickups();
+    this.checkEnd();
+  }
+
+  private startDrop() {
+    this.phase = 'play';
+    for (const p of this.players) {
+      const t = this.titans[p.dropOn];
+      const lx = (this.R() * 2 - 1) * t.deck.hx * 0.55;
+      const lz = (this.R() * 2 - 1) * t.deck.hz * 0.55;
+      const w = toWorld(t, lx, lz);
+      p.x = w.x;
+      p.z = w.z;
+      p.y = 70 + this.R() * 20;
+      p.mode = 'drop';
+      p.yaw = p.cmd.yaw = Math.atan2(t.x - p.x, t.z - p.z);
+    }
+  }
+
+  private stepTitans(dt: number) {
+    // Remember where standing players are on their Titan, move the Titans, then put players back.
+    const carried: { p: Player; t: Titan; x: number; z: number }[] = [];
+    for (const p of this.players)
+      if (p.alive && p.mode === 'walk' && p.on >= 0) {
+        const t = this.titans[p.on];
+        const l = toLocal(t, p.x, p.z);
+        carried.push({ p, t, x: l.x, z: l.z });
+      }
+    const yaws = this.titans.map((t) => t.yaw);
+    moveTitans(this.titans, dt, this.time, this.R);
+    for (const c of carried) {
+      const w = toWorld(c.t, c.x, c.z);
+      c.p.x = w.x;
+      c.p.z = w.z;
+      // Turn with the Titan, but keep aiming where you were aiming.
+      const turn = c.t.yaw - yaws[c.t.i];
+      c.p.yaw += turn;
+    }
+    for (const t of this.titans) {
+      if (t.phase === 'roam' && this.time >= t.diveAt - WARN) {
+        t.phase = 'warn';
+        this.events.push({ t: 'warn', titan: t.i });
+      }
+      if (t.phase === 'warn' && this.time >= t.diveAt) {
+        t.phase = 'dive';
+        this.events.push({ t: 'dive', titan: t.i });
+      }
+      if (t.phase === 'dive') {
+        t.sink += 2.4 * dt;
+        if (t.sink > 34) t.phase = 'gone';
+      }
+      if (t.deck.kind.king && this.time >= KING_SINK_AT) {
+        if (!this.kingSinking) {
+          this.kingSinking = true;
+          this.events.push({ t: 'kingSink' });
+        }
+        t.sink += KING_SINK_SPEED * dt;
+      }
+    }
+  }
+
+  private stepPlayer(p: Player, dt: number) {
+    const c = p.cmd;
+    p.fireCd = Math.max(0, p.fireCd - dt);
+    p.cannonCd = Math.max(0, p.cannonCd - dt);
+    p.pitch = Math.max(-1.35, Math.min(1.35, c.pitch));
+    if (p.mode !== 'wait') p.yaw = c.yaw;
+
+    // Weapons and items.
+    const slot = c.slot;
+    if (slot !== -1 && slot !== p.cur && p.slots[slot]) {
+      p.cur = slot;
+      p.reloadT = 0;
+      p.fireCd = Math.max(p.fireCd, 0.25);
+    }
+    if (p.reloadT > 0) {
+      p.reloadT -= dt;
+      if (p.reloadT <= 0) this.finishReload(p);
+    } else if (c.reload) this.startReload(p);
+    if (c.use && !p.using && p.mode !== 'swim') {
+      if ((c.use === 'med' && p.meds > 0 && p.hp < MAX_HP) || (c.use === 'juice' && p.juices > 0 && p.shield < MAX_SHIELD)) {
+        p.using = c.use;
+        p.useT = c.use === 'med' ? 2.4 : 2;
+      }
+    }
+    if (p.using) {
+      if (c.fire || p.mode === 'swim') p.using = null;
+      else {
+        p.useT -= dt;
+        if (p.useT <= 0) {
+          if (p.using === 'med') {
+            p.meds--;
+            p.hp = Math.min(MAX_HP, p.hp + 45);
+          } else {
+            p.juices--;
+            p.shield = Math.min(MAX_SHIELD, p.shield + 40);
+          }
+          this.events.push({ t: 'heal', p: p.id, item: p.using });
+          p.using = null;
+        }
+      }
+    }
+
+    this.move(p, dt);
+    if (!p.alive) return;
+    if (c.fire && !p.using && p.mode !== 'drop' && p.mode !== 'wait' && p.mode !== 'fly') this.fire(p);
+
+    // The cold sea.
+    if (p.mode === 'swim') {
+      const drain = this.time > RUSH_AT ? 14 : 5;
+      this.hurt(p, drain * dt, p.lastHitBy, false, 'sea', null, true);
+    }
+  }
+
+  private move(p: Player, dt: number) {
+    const c = p.cmd;
+    let len = Math.hypot(c.mx, c.mz);
+    const mx = len > 1 ? c.mx / len : c.mx;
+    const mz = len > 1 ? c.mz / len : c.mz;
+    len = Math.min(1, len);
+    const ease = (v: number, to: number, k: number) => v + (to - v) * Math.min(1, k * dt);
+    let speed = RUN;
+    if (c.sprint && len > 0.6 && !c.fire && !c.zoom) speed = SPRINT;
+    if (p.using) speed *= 0.5;
+    if (c.zoom) speed *= 0.6;
+
+    switch (p.mode) {
+      case 'wait':
+        return;
+      case 'drop':
+        p.vx = ease(p.vx, mx * 13, 2);
+        p.vz = ease(p.vz, mz * 13, 2);
+        p.vy = -17;
+        break;
+      case 'glide':
+        p.vx = ease(p.vx, mx * GLIDE_SPEED, 2.2);
+        p.vz = ease(p.vz, mz * GLIDE_SPEED, 2.2);
+        p.vy = ease(p.vy, -GLIDE_FALL, 4);
+        break;
+      case 'fly':
+        p.vy -= GRAVITY * dt;
+        p.vx += mx * 3 * dt;
+        p.vz += mz * 3 * dt;
+        break;
+      case 'air':
+        p.vy -= GRAVITY * dt;
+        p.vx = ease(p.vx, mx * speed, 5);
+        p.vz = ease(p.vz, mz * speed, 5);
+        break;
+      case 'walk':
+        p.vx = ease(p.vx, mx * speed, 14);
+        p.vz = ease(p.vz, mz * speed, 14);
+        p.vy = 0;
+        if (c.jump) {
+          if (!this.tryCannon(p)) {
+            p.vy = JUMP;
+            p.mode = 'air';
+            p.on = -1;
+          }
+        }
+        break;
+      case 'swim':
+        p.vx = ease(p.vx, mx * SWIM, 4);
+        p.vz = ease(p.vz, mz * SWIM, 4);
+        p.vy = 0;
+        break;
+    }
+
+    const ox = p.x;
+    const oz = p.z;
+    p.x += p.vx * dt;
+    p.z += p.vz * dt;
+    p.y += p.vy * dt;
+    // The edge of the sea.
+    const r = Math.hypot(p.x, p.z);
+    if (r > SEA_R) {
+      p.x *= SEA_R / r;
+      p.z *= SEA_R / r;
+    }
+    if (p.mode !== 'swim') this.collide(p);
+
+    const g = this.support(p.x, p.z);
+    const land = g.h !== NO_LAND && g.h > SEA_Y;
+    switch (p.mode) {
+      case 'walk': {
+        if (!land) {
+          p.mode = 'air';
+          p.on = -1;
+        } else if (g.h < p.y - 0.7) {
+          p.mode = 'air';
+          p.on = -1;
+          p.vy = 0;
+        } else if (g.h > p.y + 1.0) {
+          // Too high to step up (a wall or roof): stay where we were.
+          p.x = ox;
+          p.z = oz;
+        } else {
+          p.y = g.h;
+          p.on = g.titan;
+        }
+        break;
+      }
+      case 'swim': {
+        p.y = SEA_Y;
+        if (land) {
+          if (g.h < SEA_Y + 3.2) {
+            p.mode = 'walk';
+            p.y = g.h;
+            p.on = g.titan;
+          } else {
+            // A Titan's high side is in the way (or swam into us): get pushed out from it.
+            const t = this.titans[g.titan];
+            const ex = p.x - t.x;
+            const ez = p.z - t.z;
+            const d = Math.hypot(ex, ez) || 1;
+            p.x += (ex / d) * 0.6;
+            p.z += (ez / d) * 0.6;
+          }
+        } else if (len > 0.1) {
+          // Climb up a Titan's edge right in front of you.
+          const ax = p.x + (mx / (len || 1)) * 0.9;
+          const az = p.z + (mz / (len || 1)) * 0.9;
+          const ahead = this.support(ax, az);
+          if (ahead.h !== NO_LAND && ahead.h > SEA_Y && ahead.h < SEA_Y + 3.2) {
+            p.x = ax;
+            p.z = az;
+            p.y = ahead.h;
+            p.mode = 'walk';
+            p.on = ahead.titan;
+          }
+        }
+        break;
+      }
+      default: {
+        // In the air: land on a Titan, or splash into the sea.
+        if (land && p.y <= g.h) {
+          if (p.mode !== 'air') this.events.push({ t: 'land', p: p.id });
+          p.y = g.h;
+          p.vy = 0;
+          p.mode = 'walk';
+          p.on = g.titan;
+        } else if (p.y <= SEA_Y && (!land || g.h < SEA_Y)) {
+          p.y = SEA_Y;
+          p.vy = 0;
+          p.mode = 'swim';
+          p.on = -1;
+          p.using = null;
+          this.events.push({ t: 'splash', p: p.id });
+        } else {
+          const above = p.y - (land ? g.h : SEA_Y);
+          if (p.mode === 'drop' && above < 26) p.mode = 'glide';
+          // Jumping off a Titan's edge over the sea opens the glider (and so does a long fall).
+          else if (p.mode === 'air' && p.vy < -2 && (above > 5 || (!land && p.y > 1.4))) p.mode = 'glide';
+          else if (p.mode === 'fly' && p.vy < 0 && !land && p.y < 22) p.mode = 'glide';
+        }
+      }
+    }
+  }
+
+  /** Bump into trees, rocks and walls on the Titan you're on (or over). */
+  private collide(p: Player) {
+    for (const t of this.titans) {
+      if (t.phase === 'gone') continue;
+      const dx = p.x - t.x;
+      const dz = p.z - t.z;
+      if (dx * dx + dz * dz > (t.deck.reach + 2) ** 2) continue;
+      const lift = titanLift(t, this.time);
+      const l = toLocal(t, p.x, p.z);
+      let lx = l.x;
+      let lz = l.z;
+      let moved = false;
+      for (const o of t.deck.obstacles) {
+        const top = o.y + o.h + lift;
+        if (p.y >= top - 0.25 || p.y + BODY_H < o.y + lift) continue;
+        if (o.r > 0) {
+          const r = (o.kind === 'rock' ? o.r * 0.9 : o.r) + BODY_R;
+          const ex = lx - o.x;
+          const ez = lz - o.z;
+          const d = Math.hypot(ex, ez);
+          if (d < r && d > 1e-6) {
+            lx = o.x + (ex / d) * r;
+            lz = o.z + (ez / d) * r;
+            moved = true;
+          }
+        } else {
+          const hw = o.w / 2 + BODY_R;
+          const hd = o.d / 2 + BODY_R;
+          const ex = lx - o.x;
+          const ez = lz - o.z;
+          if (Math.abs(ex) < hw && Math.abs(ez) < hd) {
+            const px = hw - Math.abs(ex);
+            const pz = hd - Math.abs(ez);
+            if (px < pz) lx = o.x + Math.sign(ex || 1) * hw;
+            else lz = o.z + Math.sign(ez || 1) * hd;
+            moved = true;
+          }
+        }
+      }
+      if (moved) {
+        const w = toWorld(t, lx, lz);
+        p.x = w.x;
+        p.z = w.z;
+      }
+    }
+  }
+
+  private separate() {
+    const ps = this.players;
+    for (let i = 0; i < ps.length; i++) {
+      const a = ps[i];
+      if (!a.alive || a.mode === 'wait') continue;
+      for (let j = i + 1; j < ps.length; j++) {
+        const b = ps[j];
+        if (!b.alive || b.mode === 'wait' || Math.abs(a.y - b.y) > 1.6) continue;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const d = Math.hypot(dx, dz);
+        if (d < BODY_R * 2 && d > 1e-6) {
+          const push = (BODY_R * 2 - d) / 2;
+          a.x -= (dx / d) * push;
+          a.z -= (dz / d) * push;
+          b.x += (dx / d) * push;
+          b.z += (dz / d) * push;
+        }
+      }
+    }
+  }
+
+  /** Standing on a cannon and jumping fires you towards the Titan you're looking at. */
+  private tryCannon(p: Player): boolean {
+    if (p.on < 0 || p.cannonCd > 0) return false;
+    const t = this.titans[p.on];
+    for (let ci = 0; ci < t.deck.cannons.length; ci++) {
+      const c = this.cannonWorld(p.on, ci);
+      if (Math.hypot(c.x - p.x, c.z - p.z) > 2) continue;
+      const to = this.cannonTarget(p);
+      if (to < 0) return false;
+      this.launch(p, to);
+      return true;
+    }
+    return false;
+  }
+
+  /** The Titan you're looking at (or the nearest safe one). */
+  cannonTarget(p: Player): number {
+    let best = -1;
+    let bestScore = Infinity;
+    for (const t of this.titans) {
+      if (t.i === p.on || t.phase === 'gone' || t.phase === 'dive') continue;
+      const d = Math.hypot(t.x - p.x, t.z - p.z);
+      const ang = Math.abs(Math.atan2(Math.sin(Math.atan2(t.x - p.x, t.z - p.z) - p.cmd.yaw), Math.cos(Math.atan2(t.x - p.x, t.z - p.z) - p.cmd.yaw)));
+      const score = ang * 120 + d * 0.2 + (t.phase === 'warn' ? 400 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = t.i;
+      }
+    }
+    return best;
+  }
+
+  private launch(p: Player, to: number) {
+    const t = this.titans[to];
+    const lx = (this.R() * 2 - 1) * t.deck.hx * 0.3;
+    const lz = (this.R() * 2 - 1) * t.deck.hz * 0.3;
+    const d0 = Math.hypot(t.x - p.x, t.z - p.z);
+    const T = Math.max(2.2, Math.min(5, d0 / 26));
+    // Aim where the Titan will be when we arrive.
+    const future = { ...t, x: t.x + t.vx * T, z: t.z + t.vz * T };
+    const w = toWorld(future, lx, lz);
+    const ty = deckAt(t.deck, lx, lz) + titanLift(t, this.time + T);
+    p.vx = (w.x - p.x) / T;
+    p.vz = (w.z - p.z) / T;
+    p.vy = (ty - p.y) / T + 0.5 * GRAVITY * T;
+    p.mode = 'fly';
+    p.on = -1;
+    p.cannonCd = 3;
+    p.using = null;
+    this.events.push({ t: 'cannon', p: p.id, to });
+  }
+
+  /* ---------------- shooting ---------------- */
+
+  private startReload(p: Player) {
+    const w = WEAPONS[p.slots[p.cur]!];
+    if (p.mag[p.cur] >= w.mag || p.spare[p.cur] <= 0 || p.reloadT > 0) return;
+    p.reloadT = w.reload;
+    this.events.push({ t: 'reload', p: p.id });
+  }
+  private finishReload(p: Player) {
+    const w = WEAPONS[p.slots[p.cur]!];
+    const need = w.mag - p.mag[p.cur];
+    const take = Math.min(need, p.spare[p.cur]);
+    p.mag[p.cur] += take;
+    if (isFinite(p.spare[p.cur])) p.spare[p.cur] -= take;
+    p.reloadT = 0;
+  }
+
+  /** Direction you're aiming. */
+  aimDir(p: Player): { x: number; y: number; z: number } {
+    const cp = Math.cos(p.pitch);
+    return { x: Math.sin(p.yaw) * cp, y: Math.sin(p.pitch), z: Math.cos(p.yaw) * cp };
+  }
+
+  private fire(p: Player) {
+    if (p.fireCd > 0 || p.reloadT > 0) return;
+    const w = WEAPONS[p.slots[p.cur]!];
+    if (p.mag[p.cur] <= 0) {
+      this.startReload(p);
+      return;
+    }
+    p.mag[p.cur]--;
+    p.fireCd = 1 / w.rate;
+    const eye = { x: p.x, y: p.y + EYE, z: p.z };
+    const d = this.aimDir(p);
+    let spread = w.spread;
+    if (Math.hypot(p.vx, p.vz) > 2) spread *= 1.35;
+    if (p.mode !== 'walk' && p.mode !== 'swim') spread *= 1.6;
+    if (p.cmd.zoom) spread *= w.scope ? 0.04 : 0.6;
+    if (w.rocket) {
+      this.rockets.push({ id: this.nextId++, by: p.id, x: eye.x + d.x * 0.9, y: eye.y + d.y * 0.9, z: eye.z + d.z * 0.9, vx: d.x * 48, vy: d.y * 48, vz: d.z * 48, life: 4 });
+      this.events.push({ t: 'shot', p: p.id, w: w.id, x0: eye.x, y0: eye.y, z0: eye.z, x1: eye.x + d.x * 3, y1: eye.y + d.y * 3, z1: eye.z + d.z * 3, hit: 0 });
+    } else {
+      for (let k = 0; k < w.pellets; k++) {
+        const dir = jitter(d, spread, this.R);
+        const hit = this.cast(eye, dir, w.range, p.id);
+        const end = hit ?? { t: w.range, x: eye.x + dir.x * w.range, y: eye.y + dir.y * w.range, z: eye.z + dir.z * w.range, player: -1, head: false };
+        this.events.push({ t: 'shot', p: p.id, w: w.id, x0: eye.x, y0: eye.y, z0: eye.z, x1: end.x, y1: end.y, z1: end.z, hit: !hit ? 0 : hit.player >= 0 ? 2 : 1 });
+        if (hit && hit.player >= 0) {
+          const far = hit.t > w.range * 0.6 ? 0.75 : 1;
+          this.hurt(this.players[hit.player], w.dmg * far * (hit.head ? w.head : 1), p.id, hit.head, 'shot', w.id);
+        }
+      }
+    }
+    if (p.mag[p.cur] === 0) this.startReload(p);
+  }
+
+  /**
+   * A ray through the world: hits players (unless skipped), trees, rocks, houses and the Titans'
+   * land. Returns the nearest hit, or null.
+   */
+  cast(o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, max: number, skip: number, players = true, leaves = true): { t: number; x: number; y: number; z: number; player: number; head: boolean } | null {
+    let best = max;
+    let who = -1;
+    let head = false;
+    if (players)
+      for (const q of this.players) {
+        if (!q.alive || q.id === skip || q.mode === 'wait') continue;
+        const t = rayCylinder(o, d, q.x, q.z, BODY_R, q.y, q.y + BODY_H);
+        if (t !== null && t < best) {
+          best = t;
+          who = q.id;
+          head = o.y + d.y * t > q.y + 1.42;
+        }
+      }
+    for (const ti of this.titans) {
+      if (ti.phase === 'gone') continue;
+      // Skip Titans the ray can't reach.
+      const cx = ti.x - o.x;
+      const cz = ti.z - o.z;
+      const along = cx * d.x + cz * d.z;
+      const hl = Math.hypot(d.x, d.z) || 1;
+      const perp = Math.abs(cx * d.z - cz * d.x) / hl;
+      if (perp > ti.deck.reach + 6 || along < -ti.deck.reach - 6) continue;
+      const lift = titanLift(ti, this.time);
+      const lo = toLocal(ti, o.x, o.z);
+      const ld = dirToLocal(ti, d.x, d.z);
+      const O = { x: lo.x, y: o.y - lift, z: lo.z };
+      const D = { x: ld.x, y: d.y, z: ld.z };
+      for (const ob of ti.deck.obstacles) {
+        let t: number | null;
+        if (ob.r > 0) {
+          const solidR = ob.kind === 'rock' ? ob.r : ob.kind === 'crystal' ? 0.8 : 0.45;
+          const h = ob.kind === 'rock' ? ob.h : ob.kind === 'cactus' ? ob.h * 0.7 : ob.h * 0.55;
+          t = rayCylinder(O, D, ob.x, ob.z, solidR, ob.y, ob.y + h);
+          // Leafy tops stop bullets too.
+          if (leaves && (ob.kind === 'tree' || ob.kind === 'pine' || ob.kind === 'palm')) {
+            const t2 = rayCylinder(O, D, ob.x, ob.z, ob.kind === 'pine' ? 1.5 : 2, ob.y + ob.h * 0.45, ob.y + ob.h);
+            if (t2 !== null && (t === null || t2 < t)) t = t2;
+          }
+        } else t = rayBox(O, D, ob.x - ob.w / 2, ob.y, ob.z - ob.d / 2, ob.x + ob.w / 2, ob.y + ob.h, ob.z + ob.d / 2);
+        if (t !== null && t < best) {
+          best = t;
+          who = -1;
+          head = false;
+        }
+      }
+    }
+    // The land itself (and the sea).
+    const step = 0.9;
+    for (let t = 0.6; t < best; t += step) {
+      const x = o.x + d.x * t;
+      const y = o.y + d.y * t;
+      const z = o.z + d.z * t;
+      if (y < SEA_Y - 0.2) {
+        best = t;
+        who = -1;
+        break;
+      }
+      const g = groundAt(this.titans, x, z, this.time);
+      if (g.h !== NO_LAND && y < g.h) {
+        // Find the edge more exactly.
+        let a = t - step;
+        let b = t;
+        for (let k = 0; k < 5; k++) {
+          const m = (a + b) / 2;
+          const gm = groundAt(this.titans, o.x + d.x * m, o.z + d.z * m, this.time);
+          if (gm.h !== NO_LAND && o.y + d.y * m < gm.h) b = m;
+          else a = m;
+        }
+        best = b;
+        who = -1;
+        break;
+      }
+    }
+    if (best >= max && who < 0) return null;
+    return { t: best, x: o.x + d.x * best, y: o.y + d.y * best, z: o.z + d.z * best, player: who, head };
+  }
+
+  /** Can a see b (no land or walls in between)? */
+  canSee(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): boolean {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.01) return true;
+    const hit = this.cast(a, { x: dx / len, y: dy / len, z: dz / len }, len, -1, false);
+    return !hit;
+  }
+
+  hurt(q: Player, dmg: number, by: number, head: boolean, how: KoHow, w: WeaponId | null, quiet = false) {
+    if (!q.alive || dmg <= 0) return;
+    let shield = false;
+    if (how !== 'sea' && q.shield > 0) {
+      const s = Math.min(q.shield, dmg);
+      q.shield -= s;
+      dmg -= s;
+      shield = true;
+    }
+    q.hp -= dmg;
+    if (by >= 0 && by !== q.id) {
+      q.lastHitBy = by;
+      this.players[by].damage += dmg;
+    }
+    if (!quiet) this.events.push({ t: 'hit', p: q.id, by, dmg: Math.round(dmg + (shield ? 1 : 0)), head, shield });
+    if (q.hp <= 0) this.knockOut(q, how === 'sea' ? q.lastHitBy : by, how, w);
+  }
+
+  private knockOut(q: Player, by: number, how: KoHow, w: WeaponId | null) {
+    q.alive = false;
+    q.hp = 0;
+    q.using = null;
+    q.place = this.alive().length + 1;
+    if (by >= 0 && by !== q.id) this.players[by].kos++;
+    this.events.push({ t: 'ko', p: q.id, by, how, w });
+    // Drop everything.
+    const drops: What[] = [];
+    for (let s = 1; s <= 2; s++) {
+      const id = q.slots[s];
+      if (id) drops.push({ w: id, ammo: Math.max(WEAPONS[id].mag, Math.min(WEAPONS[id].ammo, q.spare[s] + q.mag[s])) });
+    }
+    if (q.meds) drops.push({ item: 'med', n: q.meds });
+    if (q.juices) drops.push({ item: 'juice', n: q.juices });
+    drops.forEach((what, i) => {
+      const a = (i / Math.max(1, drops.length)) * Math.PI * 2;
+      this.dropLoot(q.x + Math.sin(a) * 0.9, q.z + Math.cos(a) * 0.9, what, -1);
+    });
+  }
+
+  private dropLoot(x: number, z: number, what: What, from: number) {
+    const g = groundAt(this.titans, x, z, this.time);
+    if (g.titan < 0 || g.h < SEA_Y) {
+      this.loot.push({ id: this.nextId++, titan: -1, x, z, y: SEA_Y, what, taken: false, from, fromUntil: this.time + 2 });
+      return;
+    }
+    const t = this.titans[g.titan];
+    const l = toLocal(t, x, z);
+    this.loot.push({ id: this.nextId++, titan: g.titan, x: l.x, z: l.z, y: g.h - titanLift(t, this.time), what, taken: false, from, fromUntil: this.time + 2 });
+  }
+
+  private stepRockets(dt: number) {
+    for (let i = this.rockets.length - 1; i >= 0; i--) {
+      const r = this.rockets[i];
+      r.life -= dt;
+      r.vy -= 3 * dt;
+      const sp = Math.hypot(r.vx, r.vy, r.vz);
+      const dir = { x: r.vx / sp, y: r.vy / sp, z: r.vz / sp };
+      const hit = this.cast(r, dir, sp * dt, r.by);
+      if (hit || r.life <= 0) {
+        const at = hit ?? r;
+        this.explode(at.x, at.y, at.z, r.by);
+        this.rockets.splice(i, 1);
+        continue;
+      }
+      r.x += r.vx * dt;
+      r.y += r.vy * dt;
+      r.z += r.vz * dt;
+    }
+  }
+
+  private explode(x: number, y: number, z: number, by: number) {
+    this.events.push({ t: 'boom', x, y, z });
+    const R = 4.8;
+    for (const q of this.players) {
+      if (!q.alive || q.mode === 'wait') continue;
+      const d = Math.hypot(q.x - x, q.y + 0.9 - y, q.z - z);
+      if (d > R) continue;
+      const k = Math.pow(1 - d / R, 0.7);
+      // Knocked back (and up into the air).
+      const hx = (q.x - x) / (d || 1);
+      const hz = (q.z - z) / (d || 1);
+      q.vx += hx * 9 * k;
+      q.vz += hz * 9 * k;
+      if (q.mode === 'walk') {
+        q.mode = 'air';
+        q.on = -1;
+        q.vy = 7 * k;
+      }
+      if (q.id === by) continue; // your own rocket only pushes you
+      this.hurt(q, WEAPONS.boom.dmg * k, by, false, 'boom', 'boom');
+    }
+  }
+
+  /* ---------------- loot ---------------- */
+
+  private pickups() {
+    for (const p of this.players) {
+      if (!p.alive || (p.mode !== 'walk' && p.mode !== 'swim')) continue;
+      for (const c of this.crates) {
+        if (c.open || this.titans[c.titan].phase === 'gone') continue;
+        const w = this.crateWorld(c);
+        if (Math.abs(w.x - p.x) > 1.7 || Math.abs(w.z - p.z) > 1.7 || Math.abs(w.y - p.y) > 2) continue;
+        c.open = true;
+        this.events.push({ t: 'crate', id: c.id });
+        c.what.forEach((what, i) => {
+          const a = (i / c.what.length) * Math.PI * 2 + 0.5;
+          const t = this.titans[c.titan];
+          this.loot.push({ id: this.nextId++, titan: c.titan, x: c.x + Math.sin(a) * 0.6, z: c.z + Math.cos(a) * 0.6, y: c.y, what, taken: false, from: -1, fromUntil: 0 });
+          void t;
+        });
+      }
+      for (const l of this.loot) {
+        if (l.taken) continue;
+        if (l.titan >= 0 && this.titans[l.titan].phase === 'gone') {
+          l.taken = true;
+          continue;
+        }
+        const w = this.lootWorld(l);
+        if (w.y < SEA_Y - 0.5) continue;
+        if (Math.abs(w.x - p.x) > 1.5 || Math.abs(w.z - p.z) > 1.5 || Math.abs(w.y - p.y) > 2) continue;
+        if (l.from === p.id && this.time < l.fromUntil) continue;
+        if (this.take(p, l.what, w)) l.taken = true;
+      }
+    }
+    // Forget taken loot now and then.
+    if (this.loot.length > 200) {
+      const keep = this.loot.filter((l) => !l.taken);
+      this.loot.length = 0;
+      this.loot.push(...keep);
+    }
+  }
+
+  /** Take something if it's useful. Returns true if it was taken. */
+  take(p: Player, what: What, at: { x: number; z: number }): boolean {
+    if ('w' in what) {
+      const w = WEAPONS[what.w];
+      const have = p.slots.indexOf(what.w);
+      if (have >= 0) {
+        if (have === 0) return false;
+        p.spare[have] += what.ammo;
+        this.events.push({ t: 'pick', p: p.id, text: `+${what.ammo} ${w.name} ammo` });
+        return true;
+      }
+      let slot: 1 | 2 | 0 = p.slots[1] ? (p.slots[2] ? 0 : 2) : 1;
+      if (slot === 0) {
+        // Both full: swap out the weaker one if this one is better.
+        const worse = WEAPONS[p.slots[1]!].tier <= WEAPONS[p.slots[2]!].tier ? 1 : 2;
+        if (w.tier <= WEAPONS[p.slots[worse]!].tier) return false;
+        const old = p.slots[worse]!;
+        this.dropLoot(at.x + 0.6, at.z + 0.6, { w: old, ammo: Math.max(WEAPONS[old].mag, p.spare[worse] + p.mag[worse]) }, p.id);
+        slot = worse;
+      }
+      p.slots[slot] = what.w;
+      p.mag[slot] = w.mag;
+      p.spare[slot] = Math.max(0, what.ammo - w.mag);
+      if (p.cur === 0 || WEAPONS[p.slots[p.cur]!].tier < w.tier) {
+        p.cur = slot;
+        p.reloadT = 0;
+      }
+      this.events.push({ t: 'pick', p: p.id, text: `${w.icon} ${w.name}` });
+      return true;
+    }
+    if ('item' in what) {
+      if (what.item === 'med') {
+        if (p.meds >= 5) return false;
+        p.meds = Math.min(5, p.meds + what.n);
+        this.events.push({ t: 'pick', p: p.id, text: '🩹 Med kit' });
+      } else {
+        if (p.juices >= 5) return false;
+        p.juices = Math.min(5, p.juices + what.n);
+        this.events.push({ t: 'pick', p: p.id, text: '🛡️ Shield juice' });
+      }
+      return true;
+    }
+    let any = false;
+    for (let s = 1; s <= 2; s++) {
+      const id = p.slots[s];
+      if (id) {
+        p.spare[s] += WEAPONS[id].mag * 2;
+        any = true;
+      }
+    }
+    if (any) this.events.push({ t: 'pick', p: p.id, text: '📦 Ammo' });
+    return any;
+  }
+
+  private checkEnd() {
+    const left = this.alive();
+    if (left.length > 1) return;
+    this.phase = 'over';
+    const w = left[0] ?? [...this.players].sort((a, b) => a.place - b.place)[0];
+    w.place = 1;
+    this.winner = w.id;
+    this.events.push({ t: 'win', p: w.id });
+  }
+
+  /** Take the events since last time. */
+  drain(): Ev[] {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+}
+
+/* ---------------- maths ---------------- */
+
+function jitter(d: { x: number; y: number; z: number }, s: number, R: () => number) {
+  if (s <= 0) return d;
+  const g = () => (R() + R() + R() - 1.5) * 1.15;
+  const x = d.x + g() * s;
+  const y = d.y + g() * s;
+  const z = d.z + g() * s;
+  const l = Math.hypot(x, y, z);
+  return { x: x / l, y: y / l, z: z / l };
+}
+
+/** Ray against an upright cylinder; returns the distance or null. */
+export function rayCylinder(o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, cx: number, cz: number, r: number, y0: number, y1: number): number | null {
+  const ox = o.x - cx;
+  const oz = o.z - cz;
+  const a = d.x * d.x + d.z * d.z;
+  if (a < 1e-9) {
+    if (ox * ox + oz * oz > r * r) return null;
+    const t = d.y > 0 ? y0 - o.y : o.y - y1;
+    return t >= 0 ? t : null;
+  }
+  const b = ox * d.x + oz * d.z;
+  const c = ox * ox + oz * oz - r * r;
+  const disc = b * b - a * c;
+  if (disc < 0) return null;
+  const sq = Math.sqrt(disc);
+  for (const t of [(-b - sq) / a, (-b + sq) / a]) {
+    if (t < 0) continue;
+    const y = o.y + d.y * t;
+    if (y >= y0 && y <= y1) return t;
+  }
+  return null;
+}
+
+/** Ray against a box lined up with the axes; returns the distance or null. */
+export function rayBox(o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number | null {
+  let tmin = 0;
+  let tmax = Infinity;
+  for (const [oo, dd, a, b] of [
+    [o.x, d.x, x0, x1],
+    [o.y, d.y, y0, y1],
+    [o.z, d.z, z0, z1],
+  ]) {
+    if (Math.abs(dd) < 1e-9) {
+      if (oo < a || oo > b) return null;
+      continue;
+    }
+    let t1 = (a - oo) / dd;
+    let t2 = (b - oo) / dd;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+  return tmin;
+}
+
+export { KINDS };

@@ -25,6 +25,7 @@ const ClassicPlay = lazy(() => import('./screens/Classics').then((m) => ({ defau
 import League from './screens/League';
 import { Gem } from './ui/Gem';
 const Studio = lazy(() => import('./screens/Studio'));
+const Titan = lazy(() => import('./screens/Titan'));
 import { AvatarIcon } from './ui/common';
 import { Logo } from './ui/Logo';
 
@@ -81,7 +82,7 @@ export default function App() {
     );
 
   const [page, arg] = route;
-  const fullscreen = page === 'room' || page === 'practice' || page === 'studio' || page === 'sport' || page === 'classic' || ((page === 'ludo' || page === 'snakes' || page === 'carrom') && !!arg);
+  const fullscreen = page === 'titans' || page === 'room' || page === 'practice' || page === 'studio' || page === 'sport' || page === 'classic' || ((page === 'ludo' || page === 'snakes' || page === 'carrom') && !!arg);
   return (
     <div className={`app ${fullscreen ? 'fullscreen' : ''}`}>
       {!fullscreen && <TopBar me={me} page={page ?? ''} />}
@@ -144,6 +145,8 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
       return <Ludo key={arg ?? 'home'} code={arg} me={me} />;
     case 'league':
       return <League />;
+    case 'titans':
+      return <Titan me={me} />;
     case 'carrom':
       return <Carrom key={arg ?? 'home'} arg={arg} me={me} />;
     case 'sports':

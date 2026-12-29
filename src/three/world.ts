@@ -601,6 +601,11 @@ export class CharacterView {
     this.hurtFlash = 0.25;
   }
 
+  /** Show or hide the name over the head (hidden for yourself in close-up cameras). */
+  showName(on: boolean) {
+    this.nameSprite.visible = on;
+  }
+
   /** Pop a reaction bubble over the head for a couple of seconds. */
   emote(text: string) {
     const c = document.createElement('canvas');
@@ -721,7 +726,7 @@ export class CharacterView {
 /* particles                                                           */
 /* ------------------------------------------------------------------ */
 
-class Particles {
+export class Particles {
   readonly points: THREE.Points;
   private pos: Float32Array;
   private col: Float32Array;

@@ -128,6 +128,65 @@ export const sfx = {
     tone(160, 0.3, 'sawtooth', 0.05, -80, 0.1);
   },
   levelUp: () => [392, 523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.14, 'triangle', 0.06, 0, i * 0.07)),
+  /** Blasters: a punchy pop for each kind (vol lower for far-away shots). */
+  shoot: (kind: string, vol = 1) => {
+    const v = Math.max(0.05, Math.min(1, vol));
+    switch (kind) {
+      case 'zapper':
+        tone(1200, 0.08, 'square', 0.045 * v, -800);
+        burst(0.05, 0.12 * v, 3200, 1.2);
+        break;
+      case 'buzz':
+        tone(900, 0.05, 'square', 0.035 * v, -500);
+        burst(0.04, 0.1 * v, 2600, 1);
+        break;
+      case 'storm':
+        tone(700, 0.07, 'sawtooth', 0.04 * v, -450);
+        burst(0.07, 0.16 * v, 1800, 0.9);
+        break;
+      case 'thunder':
+        burst(0.22, 0.28 * v, 700, 0.6);
+        tone(120, 0.2, 'square', 0.07 * v, -60);
+        break;
+      case 'sky':
+        burst(0.3, 0.3 * v, 1100, 0.5);
+        tone(1800, 0.35, 'sine', 0.05 * v, -1500);
+        break;
+      case 'boom':
+        burst(0.35, 0.16 * v, 500, 0.5, 0, 0.05);
+        tone(200, 0.4, 'sawtooth', 0.04 * v, 300);
+        break;
+    }
+  },
+  /** A big explosion. */
+  explode: (vol = 1) => {
+    const v = Math.max(0.05, Math.min(1, vol));
+    burst(0.9, 0.4 * v, 220, 0.4, 0, 0.02);
+    burst(0.5, 0.2 * v, 900, 0.5);
+    tone(70, 0.8, 'square', 0.08 * v, -30);
+  },
+  /** You hit someone (higher ding for a head shot). */
+  hitMark: (head = false) => {
+    tone(head ? 1760 : 1320, 0.06, 'square', 0.04);
+    if (head) tone(2350, 0.1, 'sine', 0.05, 0, 0.04);
+  },
+  shieldBreak: () => {
+    burst(0.25, 0.14, 4000, 2);
+    tone(1500, 0.25, 'triangle', 0.05, -1100);
+  },
+  reload: () => {
+    tone(400, 0.04, 'square', 0.04, 0);
+    tone(260, 0.05, 'square', 0.04, 0, 0.18);
+    tone(700, 0.05, 'square', 0.04, 0, 0.5);
+  },
+  splash: () => burst(0.6, 0.18, 900, 0.4, 0, 0.03),
+  cannon: () => {
+    burst(0.6, 0.35, 300, 0.5);
+    tone(90, 0.5, 'square', 0.07, 200);
+  },
+  warn: () => [0, 0.35, 0.7].forEach((d) => tone(880, 0.22, 'square', 0.05, -300, d)),
+  rumble: () => burst(2, 0.22, 90, 0.4, 0, 0.4),
+  heal: () => [523, 659, 784].forEach((f, i) => tone(f, 0.12, 'sine', 0.05, 0, i * 0.09)),
 };
 
 /* Background music: a small procedural beat so rounds feel intense. */

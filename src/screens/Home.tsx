@@ -20,6 +20,7 @@ import {
   type CategoryId,
 } from "../game/types";
 import { recentGames } from "../game/recent";
+import { GAME_NAME, GAME_TAGLINE } from "../titan/brand";
 import { publicRooms } from "../net/online";
 import { AvatarIcon, GameCard, Row } from "../ui/common";
 import { DailyPanel, TopPlayers } from "../ui/Progress";
@@ -147,6 +148,14 @@ export default function Home({ me }: { me: Profile }) {
 
   return (
     <div className="page home">
+      <button className="home-titan" onClick={() => nav("/titans")}>
+        <span className="ht-icons">🐢🐋</span>
+        <span>
+          <b>{GAME_NAME}</b>
+          {GAME_TAGLINE}
+        </span>
+        <span className="ht-go">▶ PLAY</span>
+      </button>
       <section className="home-top">
         <div className="home-hello">
           <AvatarIcon avatar={me.avatar} size={52} />

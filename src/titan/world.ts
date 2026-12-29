@@ -1,0 +1,406 @@
+/**
+ * The Titans: giant living creatures that swim through the sea with land on their backs. The land
+ * on each one (hills, trees, houses, loot crates, cannons) is built from a seed, so every device
+ * builds the very same Titans. Units are metres; y is up; the sea is at y = 0.
+ *
+ * Each Titan has its own "local" frame: x to its right, z towards its head. A Titan moves and turns
+ * through the sea, and everything on its back moves with it.
+ */
+
+export const SEA_R = 260; // the sea is a circle this big; nobody goes further
+
+/* ---------------- random numbers and noise ---------------- */
+
+export function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hash(x: number, y: number, seed: number) {
+  let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function noise(x: number, y: number, seed: number) {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi, seed);
+  const b = hash(xi + 1, yi, seed);
+  const c = hash(xi, yi + 1, seed);
+  const d = hash(xi + 1, yi + 1, seed);
+  return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1;
+}
+export function fbm(x: number, y: number, seed: number) {
+  return noise(x, y, seed) * 0.6 + noise(x * 2.1, y * 2.1, seed + 7) * 0.28 + noise(x * 4.3, y * 4.3, seed + 13) * 0.12;
+}
+export const smooth = (a: number, b: number, t: number) => {
+  const k = Math.max(0, Math.min(1, (t - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+};
+export const wrapAngle = (a: number) => {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+};
+
+/* ---------------- the six Titans ---------------- */
+
+export type TitanId = 'turtle' | 'whale' | 'crab' | 'serpent' | 'mammoth' | 'king';
+export type Flora = 'tree' | 'pine' | 'cactus' | 'crystal' | 'palm';
+
+export interface Kind {
+  id: TitanId;
+  name: string;
+  icon: string;
+  /** Length (head to tail) and width of the land on its back. */
+  L: number;
+  W: number;
+  /** Height of the middle of its back above the sea, and how hilly it is. */
+  top: number;
+  hill: number;
+  ridge: number;
+  speed: number;
+  king?: boolean;
+  colors: { top: number; top2: number; rock: number; rim: number; body: number; belly: number; glow: number };
+  flora: Flora;
+  floraN: number;
+  houses: number;
+  rocks: number;
+  crates: number;
+  cannons: number;
+}
+
+export const KINDS: Kind[] = [
+  { id: 'turtle', name: 'Forest Turtle', icon: '🐢', L: 74, W: 60, top: 11, hill: 5, ridge: 0, speed: 2.6, colors: { top: 0x5cb83e, top2: 0x3f9130, rock: 0x7d8a6a, rim: 0x6b4f2a, body: 0x4f7d3a, belly: 0xd8c38a, glow: 0x9dff6a }, flora: 'tree', floraN: 30, houses: 2, rocks: 7, crates: 12, cannons: 2 },
+  { id: 'whale', name: 'Snow Whale', icon: '🐋', L: 96, W: 40, top: 10, hill: 4, ridge: 3, speed: 3, colors: { top: 0xf4f7fb, top2: 0xd6e2ee, rock: 0x9aa7b5, rim: 0x3e566f, body: 0x35506d, belly: 0xe3ebf3, glow: 0x7fdcff }, flora: 'pine', floraN: 22, houses: 3, rocks: 6, crates: 11, cannons: 2 },
+  { id: 'crab', name: 'Desert Crab', icon: '🦀', L: 58, W: 72, top: 9, hill: 4, ridge: 0, speed: 2.2, colors: { top: 0xeac46e, top2: 0xd8a952, rock: 0xb66a2a, rim: 0xa63d2a, body: 0xd1462f, belly: 0xf4a261, glow: 0xffc15e }, flora: 'cactus', floraN: 16, houses: 2, rocks: 13, crates: 11, cannons: 2 },
+  { id: 'serpent', name: 'Lava Serpent', icon: '🐉', L: 94, W: 34, top: 12, hill: 5, ridge: 4, speed: 3.2, colors: { top: 0x434352, top2: 0x2f2f3b, rock: 0x5c4b51, rim: 0x1d1d24, body: 0x6d1f2f, belly: 0xff7b00, glow: 0xff5a1f }, flora: 'crystal', floraN: 18, houses: 2, rocks: 11, crates: 9, cannons: 2 },
+  { id: 'mammoth', name: 'Jungle Mammoth', icon: '🐘', L: 72, W: 52, top: 13, hill: 5, ridge: 1, speed: 2.4, colors: { top: 0x2f9d4e, top2: 0x5aab34, rock: 0x6c757d, rim: 0x5e503f, body: 0x8d6e63, belly: 0xb39b8f, glow: 0xb8ff5e }, flora: 'palm', floraN: 28, houses: 3, rocks: 6, crates: 11, cannons: 2 },
+  { id: 'king', name: 'King Titan', icon: '👑', L: 124, W: 92, top: 15, hill: 7, ridge: 2, speed: 1.5, king: true, colors: { top: 0x69c24a, top2: 0x4ea83a, rock: 0x9c8f7a, rim: 0x6e5a2e, body: 0x6c5b2f, belly: 0xe9c46a, glow: 0xffd43b }, flora: 'tree', floraN: 46, houses: 7, rocks: 12, crates: 30, cannons: 4 },
+];
+
+export type ObstacleKind = Flora | 'rock' | 'house' | 'tower';
+
+/** Something solid on a Titan's back, in that Titan's local frame. Round ones use r; boxes use w × d. */
+export interface Obstacle {
+  kind: ObstacleKind;
+  x: number;
+  z: number;
+  y: number;
+  r: number;
+  h: number;
+  w: number;
+  d: number;
+  color: number;
+}
+
+export interface Spot {
+  x: number;
+  z: number;
+  y: number;
+}
+
+/** The land on one Titan's back (local frame, never changes during a match). */
+export interface Deck {
+  kind: Kind;
+  hx: number;
+  hz: number;
+  nx: number;
+  nz: number;
+  /** Heights on a 1 m grid; NO_LAND outside the back. */
+  h: Float32Array;
+  obstacles: Obstacle[];
+  crates: Spot[];
+  cannons: Spot[];
+  /** Roughly how far from its middle the land reaches (for quick checks). */
+  reach: number;
+}
+
+export const NO_LAND = -100;
+const RIM = 1.1;
+
+function deckHeight(k: Kind, x: number, z: number, seed: number) {
+  const hx = k.W / 2;
+  const hz = k.L / 2;
+  const e = (x / hx) ** 2 + (z / hz) ** 2;
+  if (e >= 1) return NO_LAND;
+  const inner = 1 - e;
+  const hills = Math.max(0, fbm(x / 21, z / 21, seed)) * k.hill * Math.min(1, inner * 1.6) + fbm(x / 8, z / 8, seed + 3) * 0.5 * inner;
+  const ridge = k.ridge * Math.max(0, 1 - Math.abs(x) / hx) ** 2 * inner;
+  const top = k.top + hills + ridge;
+  const f = smooth(1, 0.62, e);
+  return RIM + (top - RIM) * f;
+}
+
+export function makeDeck(k: Kind, seed: number): Deck {
+  const R = rng(seed);
+  const hx = k.W / 2;
+  const hz = k.L / 2;
+  const nx = Math.ceil(k.W) + 1;
+  const nz = Math.ceil(k.L) + 1;
+  const h = new Float32Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = deckHeight(k, -hx + i, -hz + j, seed);
+  const deck: Deck = { kind: k, hx, hz, nx, nz, h, obstacles: [], crates: [], cannons: [], reach: Math.max(hx, hz) };
+  const at = (x: number, z: number) => deckAt(deck, x, z);
+  const ell = (x: number, z: number) => (x / hx) ** 2 + (z / hz) ** 2;
+  const slope = (x: number, z: number, s: number) =>
+    Math.max(Math.abs(at(x + s, z) - at(x - s, z)), Math.abs(at(x, z + s) - at(x, z - s)));
+  const obs = deck.obstacles;
+  const free = (x: number, z: number, r: number) =>
+    !obs.some((o) => Math.hypot(o.x - x, o.z - z) < r + (o.r || Math.max(o.w, o.d) / 2)) &&
+    !deck.cannons.some((c) => Math.hypot(c.x - x, c.z - z) < r + 3) &&
+    !deck.crates.some((c) => Math.hypot(c.x - x, c.z - z) < r + 1.5);
+  const randIn = (maxE: number) => {
+    for (let t = 0; t < 50; t++) {
+      const x = (R() * 2 - 1) * hx;
+      const z = (R() * 2 - 1) * hz;
+      if (ell(x, z) < maxE) return { x, z };
+    }
+    return { x: 0, z: 0 };
+  };
+
+  // Cannons sit on flat spots around the middle, pointing outwards.
+  for (let i = 0; i < k.cannons; i++) {
+    const a = (i / k.cannons) * Math.PI * 2 + Math.PI / 2 + (R() - 0.5) * 0.3;
+    let best = { x: 0, z: 0, s: 99 };
+    for (const rr of [0.42, 0.48, 0.36, 0.54]) {
+      const x = Math.cos(a) * hx * rr;
+      const z = Math.sin(a) * hz * rr;
+      const s = slope(x, z, 1.5);
+      if (s < best.s) best = { x, z, s };
+    }
+    deck.cannons.push({ x: best.x, z: best.z, y: at(best.x, best.z) });
+  }
+  // Houses (and a tower on the King).
+  for (let i = 0, t = 0; i < k.houses && t < 200; t++) {
+    const p = randIn(0.5);
+    const turned = R() < 0.5;
+    const w = turned ? 5 + R() * 2 : 7 + R() * 2;
+    const d = turned ? 7 + R() * 2 : 5 + R() * 2;
+    if (!free(p.x, p.z, 6) || slope(p.x, p.z, 3) > 2.6) continue;
+    const y = Math.min(at(p.x - w / 2, p.z - d / 2), at(p.x + w / 2, p.z + d / 2), at(p.x + w / 2, p.z - d / 2), at(p.x - w / 2, p.z + d / 2));
+    obs.push({ kind: 'house', x: p.x, z: p.z, y, r: 0, h: 3.8, w, d, color: [0xffd166, 0xef476f, 0x06d6a0, 0x4cc9f0, 0xf78c6b, 0xc77dff][Math.floor(R() * 6)] });
+    i++;
+  }
+  if (k.king) obs.push({ kind: 'tower', x: 0, z: 0, y: at(0, 0) - 0.5, r: 0, h: 9, w: 6, d: 6, color: 0xf1c453 });
+  for (let i = 0, t = 0; i < k.rocks && t < 200; t++) {
+    const p = randIn(0.82);
+    const r = 0.9 + R() * 1.5;
+    if (!free(p.x, p.z, r + 1)) continue;
+    obs.push({ kind: 'rock', x: p.x, z: p.z, y: at(p.x, p.z) - 0.3, r, h: r * 1.4, w: 0, d: 0, color: k.colors.rock });
+    i++;
+  }
+  for (let i = 0, t = 0; i < k.floraN && t < 400; t++) {
+    const p = randIn(0.84);
+    if (!free(p.x, p.z, 2)) continue;
+    obs.push({ kind: k.flora, x: p.x, z: p.z, y: at(p.x, p.z) - 0.2, r: k.flora === 'crystal' ? 0.8 : 0.5, h: 4.5 + R() * 3, w: 0, d: 0, color: 0 });
+    i++;
+  }
+  // Loot crates: some next to houses, the rest anywhere.
+  for (const o of obs.filter((o) => o.kind === 'house'))
+    for (const s of [-1, 1]) {
+      const x = o.x + s * (o.w / 2 + 1.4);
+      if (free(x, o.z, 0.8) && ell(x, o.z) < 0.85) deck.crates.push({ x, z: o.z, y: at(x, o.z) });
+    }
+  for (let t = 0; deck.crates.length < k.crates && t < 400; t++) {
+    const p = randIn(0.8);
+    if (free(p.x, p.z, 1) && slope(p.x, p.z, 1) < 2) deck.crates.push({ x: p.x, z: p.z, y: at(p.x, p.z) });
+  }
+  return deck;
+}
+
+/** Land height on a Titan's back at a local point (NO_LAND off its back). */
+export function deckAt(d: Deck, x: number, z: number): number {
+  const fx = x + d.hx;
+  const fz = z + d.hz;
+  if (fx < 0 || fz < 0 || fx > d.nx - 1 || fz > d.nz - 1) return NO_LAND;
+  const i = Math.min(d.nx - 2, Math.floor(fx));
+  const j = Math.min(d.nz - 2, Math.floor(fz));
+  const u = fx - i;
+  const v = fz - j;
+  const a = d.h[j * d.nx + i];
+  const b = d.h[j * d.nx + i + 1];
+  const c = d.h[(j + 1) * d.nx + i];
+  const e = d.h[(j + 1) * d.nx + i + 1];
+  if (a === NO_LAND || b === NO_LAND || c === NO_LAND || e === NO_LAND) {
+    // At the very edge: only count it if the nearest sample is land.
+    const n = d.h[(v < 0.5 ? j : j + 1) * d.nx + (u < 0.5 ? i : i + 1)];
+    return n === NO_LAND ? NO_LAND : n;
+  }
+  return a + (b - a) * u + (c - a) * v + (a - b - c + e) * u * v;
+}
+
+/* ---------------- a Titan swimming in the sea ---------------- */
+
+export type TitanPhase = 'roam' | 'warn' | 'dive' | 'gone';
+
+export interface Titan {
+  i: number;
+  deck: Deck;
+  x: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  turn: number;
+  /** How far it has sunk (0 = floating normally). */
+  sink: number;
+  phase: TitanPhase;
+  /** When it starts to dive (seconds into the match), or Infinity. */
+  diveAt: number;
+  wx: number;
+  wz: number;
+  waypointT: number;
+}
+
+/** Local point → world point. */
+export function toWorld(t: Titan, lx: number, lz: number): { x: number; z: number } {
+  const c = Math.cos(t.yaw);
+  const s = Math.sin(t.yaw);
+  return { x: t.x + lx * c + lz * s, z: t.z - lx * s + lz * c };
+}
+/** World point → local point. */
+export function toLocal(t: Titan, x: number, z: number): { x: number; z: number } {
+  const dx = x - t.x;
+  const dz = z - t.z;
+  const c = Math.cos(t.yaw);
+  const s = Math.sin(t.yaw);
+  return { x: dx * c - dz * s, z: dx * s + dz * c };
+}
+/** World direction → local direction (no moving, just turning). */
+export function dirToLocal(t: Titan, x: number, z: number): { x: number; z: number } {
+  const c = Math.cos(t.yaw);
+  const s = Math.sin(t.yaw);
+  return { x: x * c - z * s, z: x * s + z * c };
+}
+export function dirToWorld(t: Titan, x: number, z: number): { x: number; z: number } {
+  const c = Math.cos(t.yaw);
+  const s = Math.sin(t.yaw);
+  return { x: x * c + z * s, z: -x * s + z * c };
+}
+
+/** How high a Titan's back sits right now (it bobs a little as it swims). */
+export function titanLift(t: Titan, time: number): number {
+  return -t.sink + Math.sin(time * 0.7 + t.i * 1.7) * 0.12;
+}
+
+export interface GroundHit {
+  h: number;
+  titan: number;
+}
+
+/** The ground under a world point: the highest Titan back there, or the sea. */
+export function groundAt(titans: Titan[], x: number, z: number, time: number): GroundHit {
+  let best: GroundHit = { h: NO_LAND, titan: -1 };
+  for (const t of titans) {
+    if (t.phase === 'gone') continue;
+    const dx = x - t.x;
+    const dz = z - t.z;
+    const r = t.deck.reach + 1;
+    if (dx * dx + dz * dz > r * r) continue;
+    const l = toLocal(t, x, z);
+    const h = deckAt(t.deck, l.x, l.z);
+    if (h === NO_LAND) continue;
+    const y = h + titanLift(t, time);
+    if (y > best.h) best = { h: y, titan: t.i };
+  }
+  return best;
+}
+
+export function makeTitans(seed: number): Titan[] {
+  const R = rng(seed ^ 0x51f15e);
+  const order = KINDS.map((k, i) => ({ k, i }));
+  return order.map(({ k, i }) => {
+    const deck = makeDeck(k, seed + i * 101);
+    // The King starts in the middle; the others in a ring around it.
+    const a = (i / (KINDS.length - 1)) * Math.PI * 2 + R() * 0.4;
+    const rad = k.king ? 0 : 128 + R() * 20;
+    const x = Math.sin(a) * rad;
+    const z = Math.cos(a) * rad;
+    const yaw = Math.atan2(-x, -z) + (R() - 0.5) * 1.6;
+    return { i, deck, x, z, yaw, vx: 0, vz: 0, turn: 0.1, sink: 0, phase: 'roam' as TitanPhase, diveAt: Infinity, wx: x, wz: z, waypointT: 0 };
+  });
+}
+
+/** Rough size for keeping Titans apart. */
+export const titanRadius = (t: Titan) => (t.deck.hx + t.deck.hz) / 2;
+
+/**
+ * Move every Titan for dt seconds. They wander towards waypoints, keep a little apart (but pass
+ * close enough to jump between), and drift towards the middle as the match goes on.
+ */
+export function moveTitans(titans: Titan[], dt: number, time: number, R: () => number) {
+  const spread = Math.max(70, 150 - time * 0.3);
+  for (const t of titans) {
+    if (t.phase === 'gone') continue;
+    const k = t.deck.kind;
+    t.waypointT -= dt;
+    const toWp = Math.hypot(t.wx - t.x, t.wz - t.z);
+    if (toWp < 18 || t.waypointT <= 0) {
+      if (k.king) {
+        const a = R() * Math.PI * 2;
+        t.wx = Math.sin(a) * 30;
+        t.wz = Math.cos(a) * 30;
+      } else {
+        // Usually somewhere in the ring, sometimes right next to another Titan (so players can jump across).
+        const other = titans[Math.floor(R() * titans.length)];
+        if (R() < 0.35 && other !== t && other.phase !== 'gone') {
+          t.wx = other.x + (R() - 0.5) * 30;
+          t.wz = other.z + (R() - 0.5) * 30;
+        } else {
+          const a = R() * Math.PI * 2;
+          const rad = spread * (0.45 + R() * 0.55);
+          t.wx = Math.sin(a) * rad;
+          t.wz = Math.cos(a) * rad;
+        }
+      }
+      t.waypointT = 35 + R() * 25;
+    }
+    let want = Math.atan2(t.wx - t.x, t.wz - t.z);
+    // Steer away from Titans that are too close.
+    for (const o of titans) {
+      if (o === t || o.phase === 'gone') continue;
+      const d = Math.hypot(o.x - t.x, o.z - t.z);
+      const min = titanRadius(t) + titanRadius(o) + 4;
+      if (d < min + 14) {
+        const away = Math.atan2(t.x - o.x, t.z - o.z);
+        const k2 = Math.min(1, (min + 14 - d) / 14);
+        want = want + wrapAngle(away - want) * k2 * 0.8;
+      }
+    }
+    const diff = wrapAngle(want - t.yaw);
+    t.yaw = wrapAngle(t.yaw + Math.max(-t.turn * dt, Math.min(t.turn * dt, diff)));
+    const sp = t.phase === 'dive' ? k.speed * 0.4 : k.speed;
+    t.vx = Math.sin(t.yaw) * sp;
+    t.vz = Math.cos(t.yaw) * sp;
+    t.x += t.vx * dt;
+    t.z += t.vz * dt;
+    // Hard push apart if they still overlap, and stay in the sea.
+    for (const o of titans) {
+      if (o === t || o.phase === 'gone') continue;
+      const dx = t.x - o.x;
+      const dz = t.z - o.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const min = titanRadius(t) + titanRadius(o) - 6;
+      if (d < min) {
+        t.x += (dx / d) * (min - d) * 0.5;
+        t.z += (dz / d) * (min - d) * 0.5;
+      }
+    }
+    const r = Math.hypot(t.x, t.z);
+    const maxR = SEA_R - t.deck.reach - 20;
+    if (r > maxR) {
+      t.x *= maxR / r;
+      t.z *= maxR / r;
+    }
+  }
+}
