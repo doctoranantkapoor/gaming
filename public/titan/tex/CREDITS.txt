@@ -1,0 +1,13 @@
+Photo textures in this folder come from ambientCG (https://ambientcg.com) and are
+released under the Creative Commons CC0 1.0 Universal licence (public domain).
+They were resized to 512 px and converted to WebP.
+
+grass=Grass004  meadow=Ground037  sand=Ground080  dune=Ground054  snow=Snow014
+rock=Rock030  cliff=Rock051  gravel=Gravel043  jungle=Grass001  soil=Ground068
+bark=Bark014  plaster=Plaster003  paint=PaintedPlaster017  brick=Bricks105
+concrete=Concrete034  planks=Planks037A  wood=WoodFloor043  steel=CorrugatedSteel005
+container=CorrugatedSteel007A  tiles=RoofingTiles006  slate=RoofingTiles013A
+asphalt=Asphalt031  fabric=Fabric061  hide=Leather037  leaves=LeafSet024
+needles=LeafSet019
+
+Soldiers, guns, trees, houses, the sky and the sea are built in code for this game.

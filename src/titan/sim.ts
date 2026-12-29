@@ -37,12 +37,12 @@ export interface Weapon {
 }
 
 export const WEAPONS: Record<WeaponId, Weapon> = {
-  zapper: { id: 'zapper', name: 'Zapper', icon: '🔫', color: '#7df9ff', dmg: 14, pellets: 1, spread: 0.014, rate: 3.6, mag: 12, reload: 1.1, range: 70, ammo: Infinity, head: 1.6, tier: 0 },
-  buzz: { id: 'buzz', name: 'Buzz SMG', icon: '🐝', color: '#ffd43b', dmg: 9, pellets: 1, spread: 0.04, rate: 10, mag: 32, reload: 1.7, range: 45, ammo: 96, head: 1.5, tier: 1 },
-  storm: { id: 'storm', name: 'Storm Rifle', icon: '⚡', color: '#4dabf7', dmg: 14, pellets: 1, spread: 0.02, rate: 6.5, mag: 30, reload: 2, range: 95, ammo: 90, head: 1.7, tier: 2 },
-  thunder: { id: 'thunder', name: 'Thunder Shotgun', icon: '💥', color: '#ff922b', dmg: 11, pellets: 8, spread: 0.085, rate: 1.15, mag: 6, reload: 2.3, range: 26, ammo: 18, head: 1.5, tier: 2 },
-  sky: { id: 'sky', name: 'Sky Sniper', icon: '🎯', color: '#b197fc', dmg: 72, pellets: 1, spread: 0.06, rate: 0.75, mag: 5, reload: 2.6, range: 280, ammo: 10, head: 2, tier: 3, scope: 3.2 },
-  boom: { id: 'boom', name: 'Boom Tube', icon: '🚀', color: '#ff6b6b', dmg: 85, pellets: 1, spread: 0.01, rate: 0.6, mag: 1, reload: 2.2, range: 160, ammo: 4, head: 1, tier: 3, rocket: true },
+  zapper: { id: 'zapper', name: 'P9 Pistol', icon: '🔫', color: '#7df9ff', dmg: 14, pellets: 1, spread: 0.014, rate: 3.6, mag: 12, reload: 1.1, range: 70, ammo: Infinity, head: 1.6, tier: 0 },
+  buzz: { id: 'buzz', name: 'Hornet SMG', icon: '🐝', color: '#ffd43b', dmg: 9, pellets: 1, spread: 0.04, rate: 10, mag: 32, reload: 1.7, range: 45, ammo: 96, head: 1.5, tier: 1 },
+  storm: { id: 'storm', name: 'Raptor AR', icon: '⚡', color: '#4dabf7', dmg: 14, pellets: 1, spread: 0.02, rate: 6.5, mag: 30, reload: 2, range: 95, ammo: 90, head: 1.7, tier: 2 },
+  thunder: { id: 'thunder', name: 'Breaker Shotgun', icon: '💥', color: '#ff922b', dmg: 11, pellets: 8, spread: 0.085, rate: 1.15, mag: 6, reload: 2.3, range: 26, ammo: 18, head: 1.5, tier: 2 },
+  sky: { id: 'sky', name: 'Hawk Sniper', icon: '🎯', color: '#b197fc', dmg: 72, pellets: 1, spread: 0.06, rate: 0.75, mag: 5, reload: 2.6, range: 280, ammo: 10, head: 2, tier: 3, scope: 3.2 },
+  boom: { id: 'boom', name: 'Rocket Launcher', icon: '🚀', color: '#ff6b6b', dmg: 85, pellets: 1, spread: 0.01, rate: 0.6, mag: 1, reload: 2.2, range: 160, ammo: 4, head: 1, tier: 3, rocket: true },
 };
 export const LOOT_WEAPONS: [WeaponId, number][] = [
   ['buzz', 30],

@@ -13,6 +13,8 @@ import { AvatarIcon } from '../ui/common';
 import { botThink } from '../titan/bots';
 import { BOT_NAMES, GAME_NAME, GAME_TAGLINE } from '../titan/brand';
 import { EYE, MAX_HP, MAX_SHIELD, Match, PICK, WEAPONS, type Entrant, type Ev, type Player, type WeaponId } from '../titan/sim';
+import { warmTextures } from '../titan/assets';
+import { gunPic } from '../titan/gunpics';
 import { madeSquads, newSquad } from '../titan/squad';
 import { MAX_SQUAD, MatchNet, TitanParty, rosterEntrants, type PartySnap, type Roster } from '../titan/net';
 import { ShoulderCam, TitanView3D } from '../titan/view';
@@ -60,6 +62,8 @@ export default function Titan({ me, code }: { me: Profile; code?: string }) {
 /* ---------------- lobby ---------------- */
 
 function Lobby({ me, touch, settings, setSettings, onPlay }: { me: Profile; touch: boolean; settings: Settings; setSettings: (s: Settings) => void; onPlay: () => void }) {
+  // Start downloading the photo textures now, so the match looks right the moment it starts.
+  useEffect(() => warmTextures(), []);
   return (
     <div className="tt-lobby">
       <div className="tt-lobby-sea" aria-hidden="true">
@@ -275,6 +279,8 @@ function SquadLobby({ party, snap, me }: { party: TitanParty; snap: PartySnap; m
 interface Feed {
   id: number;
   text: string;
+  /** For KOs by a gun: who, with what, whom (drawn with the gun's picture). */
+  ko?: { by: string; w: WeaponId; p: string };
   mine: boolean;
   t: number;
 }
@@ -418,7 +424,8 @@ function MatchScreen({
           case 'ko': {
             const how = e.how === 'left' ? '🚪' : e.how === 'sea' ? '🌊' : e.how === 'boom' ? '💥' : e.w ? WEAPONS[e.w].icon : '🔫';
             const text = e.how === 'left' ? `${name(e.p)} left 🚪` : e.by >= 0 && e.by !== e.p ? `${name(e.by)} ${how} ${name(e.p)}` : `${name(e.p)} ${how}`;
-            setFeed((f) => [...f.slice(-4), { id: feedId++, text, mine: e.by === myId || e.p === myId || mate(e.p), t: performance.now() }]);
+            const ko = e.w && e.how !== 'left' && e.how !== 'sea' && e.how !== 'boom' && e.by >= 0 && e.by !== e.p ? { by: name(e.by), w: e.w, p: name(e.p) } : undefined;
+            setFeed((f) => [...f.slice(-4), { id: feedId++, text, ko, mine: e.by === myId || e.p === myId || mate(e.p), t: performance.now() }]);
             if (mate(e.p)) say(`💔 ${name(e.p)} was knocked out!`, 'warn');
             if (e.by === myId && e.p !== myId) {
               sfx.ko();
@@ -825,7 +832,13 @@ function MatchScreen({
           <div className="tt-feed">
             {feed.map((f) => (
               <div key={f.id} className={`tt-feed-row ${f.mine ? 'mine' : ''}`}>
-                {f.text}
+                {f.ko ? (
+                  <>
+                    {f.ko.by} <img className="tt-feed-gun" src={gunPic(f.ko.w, true)} alt="" /> {f.ko.p}
+                  </>
+                ) : (
+                  f.text
+                )}
               </div>
             ))}
           </div>
@@ -890,7 +903,7 @@ function MatchScreen({
                 >
                   {s.id ? (
                     <>
-                      <span className="tt-slot-icon">{WEAPONS[s.id].icon}</span>
+                      <img className="tt-slot-gun" src={gunPic(s.id, true)} alt="" draggable={false} />
                       <span className="tt-slot-name">{WEAPONS[s.id].name}</span>
                       <span className="tt-ammo">
                         {s.mag}
@@ -1216,7 +1229,11 @@ function TouchPad({ ctl }: { ctl: Ctl }) {
           lookEnd(e);
         }}
       >
-        🔫
+        <svg className="tt-bullet" viewBox="0 0 24 48" aria-hidden="true">
+          <path d="M12 2c4 5 6 10 6 16v4H6v-4c0-6 2-11 6-16z" fill="currentColor" />
+          <rect x="5" y="24" width="14" height="18" rx="1.5" fill="currentColor" opacity="0.85" />
+          <rect x="4" y="42" width="16" height="4" rx="1" fill="currentColor" />
+        </svg>
       </button>
       <button
         className="tt-btn fire2"
@@ -1227,7 +1244,11 @@ function TouchPad({ ctl }: { ctl: Ctl }) {
         onPointerUp={() => (ctl.fire = false)}
         onPointerCancel={() => (ctl.fire = false)}
       >
-        🔫
+        <svg className="tt-bullet" viewBox="0 0 24 48" aria-hidden="true">
+          <path d="M12 2c4 5 6 10 6 16v4H6v-4c0-6 2-11 6-16z" fill="currentColor" />
+          <rect x="5" y="24" width="14" height="18" rx="1.5" fill="currentColor" opacity="0.85" />
+          <rect x="4" y="42" width="16" height="4" rx="1" fill="currentColor" />
+        </svg>
       </button>
       <button
         className="tt-btn jump"

@@ -8,6 +8,7 @@ import { KINDS } from "../titan/world";
 import { AvatarIcon } from "../ui/common";
 import { DailyPanel, GameBoard, TopPlayers } from "../ui/Progress";
 import { LeagueStrip } from "./League";
+import { gunPic } from "../titan/gunpics";
 import { PassStrip } from "./Pass";
 
 const TITAN_INFO: Record<string, string> = {
@@ -124,11 +125,11 @@ export default function Home({ me }: { me: Profile }) {
       </section>
 
       <section className="th-section">
-        <h2>🔫 Blasters</h2>
+        <h2>Weapons</h2>
         <div className="th-weapons">
           {Object.values(WEAPONS).map((w) => (
             <div key={w.id} className={`th-weapon tier${w.tier}`}>
-              <span className="th-weapon-icon">{w.icon}</span>
+              <img className="th-weapon-gun" src={gunPic(w.id)} alt="" loading="lazy" />
               <b>{w.name}</b>
               <span className="th-stars">{"★".repeat(w.tier + 1)}</span>
             </div>
