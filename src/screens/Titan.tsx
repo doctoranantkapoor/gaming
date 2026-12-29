@@ -579,10 +579,11 @@ function MatchScreen({ seed, me, touch, settings, onAgain, onExit }: { seed: num
         rank: out.place,
         players: PLAYERS,
         humans: 1,
-        coins: 0,
+        // Quests: "coins" are loot crates, "quiz" answers are head shots, "finishes" are top-5 places.
+        coins: Math.min(30, meP.crates),
         kos: meP.kos,
-        quiz: 0,
-        finished: out.won,
+        quiz: Math.min(6, meP.heads),
+        finished: out.place <= 5,
         score: (PLAYERS + 1 - out.place) * 10 + meP.kos * 25,
         label: `#${out.place} · ${meP.kos} KO${meP.kos === 1 ? '' : 's'}`,
       }

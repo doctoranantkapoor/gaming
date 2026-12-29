@@ -1,4 +1,6 @@
-/** PlayForge brand mark: a faceted gem with a play arrow struck through it, in neon. */
+import { GAME_NAME } from '../titan/brand';
+
+/** Brand mark: a faceted gem with a play arrow struck through it, in neon. */
 export function LogoMark({ size = 32 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="logo-mark">
@@ -27,7 +29,7 @@ export function Logo({ size = 30, className }: { size?: number; className?: stri
     <span className={`logo ${className ?? ''}`} translate="no">
       <LogoMark size={size} />
       <span className="wordmark">
-        Play<b>Forge</b>
+        <b>{GAME_NAME}</b>
       </span>
     </span>
   );

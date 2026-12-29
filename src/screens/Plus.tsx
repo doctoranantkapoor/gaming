@@ -30,7 +30,7 @@ export default function Plus({ me }: { me: Profile }) {
         if (status === 'paid') {
           sfx.win();
           feel.win();
-          toast('⭐ Welcome to PlayForge Plus! Your 450 Gems are in.');
+          toast('⭐ Welcome to TITANS Plus! Your 450 Gems are in.');
         } else if (status === 'active' || status === 'pending') toast('Payment is still processing — Plus will switch on soon.');
         else toast('Payment wasn’t completed — nothing was charged.');
         refresh();
@@ -51,7 +51,7 @@ export default function Plus({ me }: { me: Profile }) {
     <div className="page plus-page">
       <section className="plus-hero">
         <div className="plus-hero-copy">
-          <span className="plus-kicker">⭐ PlayForge Plus</span>
+          <span className="plus-kicker">⭐ TITANS Plus</span>
           <h1>{member ? 'You’re a Plus member!' : 'More Gems. Better deals. Golden style.'}</h1>
           {member && wallet?.plusUntil ? (
             <p>

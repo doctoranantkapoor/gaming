@@ -124,7 +124,7 @@ export async function startHindi() {
   const { HI } = await import('./hi');
   load(HI);
   document.documentElement.lang = 'hi';
-  document.title = t('PlayForge — Play, build & hang out in 3D worlds');
+  document.title = t('TITANS — Battle on the backs of giant living creatures');
   walk(document.body);
   observer?.disconnect();
   observer = new MutationObserver((muts) => {

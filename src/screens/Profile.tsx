@@ -98,7 +98,7 @@ export default function Profile({ me }: { me: P }) {
             </div>
           </div>
           <h2>
-            Badges <span className="muted small">{prog.badges.length}/{BADGES.length}</span>
+            Badges <span className="muted small">{prog.badges.length}/{BADGES.filter((b) => !b.legacy || prog.badges.includes(b.id)).length}</span>
           </h2>
           <BadgeGrid earned={prog.badges} />
         </div>

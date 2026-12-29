@@ -85,40 +85,39 @@ export const QUESTS: QuestDef[] = [
   { id: 'ko5', stat: 'kos', goal: 5, gems: 4, xp: 80 },
   { id: 'finish2', stat: 'finishes', goal: 2, gems: 4, xp: 80 },
   { id: 'quiz5', stat: 'quiz', goal: 5, gems: 4, xp: 80 },
-  { id: 'modes3', stat: 'modes', goal: 3, gems: 5, xp: 100 },
   { id: 'online1', stat: 'online', goal: 1, gems: 5, xp: 100 },
 ];
 
 export const QUEST_TEXT: Record<string, { icon: string; text: string }> = {
-  play3: { icon: '🎮', text: 'Play 3 rounds' },
-  win1: { icon: '🏆', text: 'Win a round' },
+  play3: { icon: '🎮', text: 'Play 3 matches' },
+  win1: { icon: '👑', text: 'Win a match (be the last one standing)' },
   podium2: { icon: '🥉', text: 'Finish in the top 3 twice' },
-  coins20: { icon: '🪙', text: 'Grab 20 coins' },
+  coins20: { icon: '📦', text: 'Open 20 loot crates' },
   ko5: { icon: '🥊', text: 'Knock out 5 players' },
-  finish2: { icon: '🏁', text: 'Reach the flag in 2 races' },
-  quiz5: { icon: '🧠', text: 'Get 5 quiz answers right' },
+  finish2: { icon: '🖐️', text: 'Reach the final 5 twice' },
+  quiz5: { icon: '🎯', text: 'Land 5 head shots' },
   modes3: { icon: '🌈', text: 'Play 3 different kinds of game' },
-  online1: { icon: '🤝', text: 'Play a round with a real friend' },
+  online1: { icon: '🤝', text: 'Play a match with a real friend' },
 };
 
-export const BADGES: { id: string; icon: string; name: string; how: string }[] = [
-  { id: 'first_game', icon: '🎮', name: 'First Steps', how: 'Play your first round' },
-  { id: 'first_win', icon: '🏆', name: 'Winner', how: 'Win a round' },
-  { id: 'wins10', icon: '🥇', name: 'Champion', how: 'Win 10 rounds' },
-  { id: 'wins50', icon: '👑', name: 'Legend', how: 'Win 50 rounds' },
-  { id: 'games50', icon: '🕹️', name: 'Regular', how: 'Play 50 rounds' },
-  { id: 'games200', icon: '💯', name: 'No-Lifer', how: 'Play 200 rounds' },
-  { id: 'coins100', icon: '🪙', name: 'Coin Hoarder', how: 'Collect 100 coins' },
+export const BADGES: { id: string; icon: string; name: string; how: string; legacy?: boolean }[] = [
+  { id: 'first_game', icon: '🎮', name: 'First Steps', how: 'Play your first match' },
+  { id: 'first_win', icon: '🏆', name: 'Winner', how: 'Win a match' },
+  { id: 'wins10', icon: '🥇', name: 'Champion', how: 'Win 10 matches' },
+  { id: 'wins50', icon: '👑', name: 'Legend', how: 'Win 50 matches' },
+  { id: 'games50', icon: '🕹️', name: 'Regular', how: 'Play 50 matches' },
+  { id: 'games200', icon: '💯', name: 'No-Lifer', how: 'Play 200 matches' },
+  { id: 'coins100', icon: '📦', name: 'Loot Hunter', how: 'Open 100 loot crates' },
   { id: 'kos50', icon: '🥊', name: 'Brawler', how: 'Knock out 50 players' },
-  { id: 'finishes10', icon: '🏁', name: 'Speedrunner', how: 'Finish 10 races' },
-  { id: 'quiz50', icon: '🧠', name: 'Brainiac', how: 'Answer 50 quiz questions right' },
+  { id: 'finishes10', icon: '🖐️', name: 'Survivor', how: 'Reach the final 5 ten times' },
+  { id: 'quiz50', icon: '🎯', name: 'Sharpshooter', how: 'Land 50 head shots' },
   { id: 'streak3', icon: '🔥', name: 'On Fire', how: 'Play 3 days in a row' },
   { id: 'streak7', icon: '☄️', name: 'Unstoppable', how: 'Play 7 days in a row' },
   { id: 'level5', icon: '⭐', name: 'Rising Star', how: 'Reach level 5' },
   { id: 'level10', icon: '🌟', name: 'Star Player', how: 'Reach level 10' },
   { id: 'level25', icon: '💫', name: 'Superstar', how: 'Reach level 25' },
-  { id: 'social10', icon: '🤝', name: 'Squad Up', how: 'Play 10 rounds with real people' },
-  { id: 'allmodes', icon: '🌈', name: 'All-Rounder', how: 'Play all 7 kinds of game' },
+  { id: 'social10', icon: '🤝', name: 'Squad Up', how: 'Play 10 matches with real people' },
+  { id: 'allmodes', icon: '🌈', name: 'All-Rounder', how: 'Played 7 kinds of game in the old arcade', legacy: true },
 ];
 
 export const BADGE_GEMS = 5;

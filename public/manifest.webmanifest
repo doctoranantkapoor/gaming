@@ -1,7 +1,7 @@
 {
-  "name": "PlayForge",
-  "short_name": "PlayForge",
-  "description": "Play 3D games made by players, make friends, and build your own worlds.",
+  "name": "TITANS",
+  "short_name": "TITANS",
+  "description": "Battle on the backs of giant living sea creatures. Be the last one standing!",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "any",

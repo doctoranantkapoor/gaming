@@ -113,6 +113,9 @@ export interface Player {
   place: number;
   kos: number;
   damage: number;
+  /** Crates opened and head shots landed (for quests). */
+  crates: number;
+  heads: number;
   slots: [WeaponId, WeaponId | null, WeaponId | null];
   cur: 0 | 1 | 2;
   mag: [number, number, number];
@@ -295,6 +298,8 @@ export class Match {
       place: 0,
       kos: 0,
       damage: 0,
+      crates: 0,
+      heads: 0,
       slots: ['zapper', null, null],
       cur: 0,
       mag: [WEAPONS.zapper.mag, 0, 0],
@@ -927,6 +932,7 @@ export class Match {
     if (by >= 0 && by !== q.id) {
       q.lastHitBy = by;
       this.players[by].damage += dmg;
+      if (head) this.players[by].heads++;
     }
     if (!quiet) this.events.push({ t: 'hit', p: q.id, by, dmg: Math.round(dmg + (shield ? 1 : 0)), head, shield });
     if (q.hp <= 0) this.knockOut(q, how === 'sea' ? q.lastHitBy : by, how, w);
@@ -1017,6 +1023,7 @@ export class Match {
         const w = this.crateWorld(c);
         if (Math.abs(w.x - p.x) > 1.7 || Math.abs(w.z - p.z) > 1.7 || Math.abs(w.y - p.y) > 2) continue;
         c.open = true;
+        p.crates++;
         this.events.push({ t: 'crate', id: c.id });
         c.what.forEach((what, i) => {
           const a = (i / c.what.length) * Math.PI * 2 + 0.5;

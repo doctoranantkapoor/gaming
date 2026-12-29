@@ -133,7 +133,7 @@ function ReportForm({ userId, name, context, onBack, onClose }: { userId: string
           ))}
         </div>
         <textarea value={details} onChange={(e) => setDetails(e.target.value)} maxLength={500} rows={3} placeholder="Tell us more (optional)" aria-label="More details" />
-        <p className="muted small">{`The PlayForge team checks every report. We’ll also block ${name} for you.`}</p>
+        <p className="muted small">{`The TITANS team checks every report. We’ll also block ${name} for you.`}</p>
         <div className="btn-row">
           <button className="btn" onClick={onBack} disabled={busy}>
             ← Back

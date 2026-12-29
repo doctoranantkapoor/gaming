@@ -166,7 +166,7 @@ export function DailyPanel({ compact = false }: { compact?: boolean }) {
           <div className="daily-xp">
             <XpBar xp={p.xp} />
             <span className="muted small">
-              {p.games} rounds · {p.wins} wins · {p.badges.length}/{BADGES.length} badges
+              {p.games} rounds · {p.wins} wins · {p.badges.length}/{BADGES.filter((b) => !b.legacy || p.badges.includes(b.id)).length} badges
             </span>
           </div>
         </div>
@@ -255,7 +255,7 @@ export function ReportRewards({ id, report }: { id: string | null; report: Round
       )}
       {passUp > 0 && (
         <button className="pass-up" onClick={() => nav('/pass')}>
-          🎟️ Forge Pass tier {passUp} reached! <b>Claim rewards →</b>
+          🎟️ Titan Pass tier {passUp} reached! <b>Claim rewards →</b>
         </button>
       )}
       {reward.badgesNew.map((b) => {
@@ -284,7 +284,7 @@ export function ReportRewards({ id, report }: { id: string | null; report: Round
 export function BadgeGrid({ earned }: { earned: string[] }) {
   return (
     <div className="badge-grid">
-      {BADGES.map((b) => {
+      {BADGES.filter((b) => !b.legacy || earned.includes(b.id)).map((b) => {
         const has = earned.includes(b.id);
         return (
           <div key={b.id} className={`badge ${has ? 'has' : 'locked'}`} title={b.how}>

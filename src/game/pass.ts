@@ -1,5 +1,5 @@
 /**
- * Forge Pass: a monthly season pass. XP earned this month fills 30 tiers.
+ * Titan Pass: a monthly season pass. XP earned this month fills 30 tiers.
  * Free rewards for everyone; Premium rewards with the paid pass (included with Plus).
  * Must match the server (app_private.pass_rewards / pass_json).
  */

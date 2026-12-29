@@ -30,7 +30,7 @@ export function InviteModal({
   const sorted = [...friends].sort((a, b) => Number(isOn(b.id)) - Number(isOn(a.id)));
   return (
     <Modal title="Invite friends" onClose={onClose}>
-      <a className="btn whatsapp" href={whatsappLink(`Play ${gameTitle || 'a game'} with me on PlayForge! Tap to join:`, link)} target="_blank" rel="noreferrer">
+      <a className="btn whatsapp" href={whatsappLink(`Play ${gameTitle || 'a game'} with me in TITANS! Tap to join:`, link)} target="_blank" rel="noreferrer">
         Share on WhatsApp
       </a>
       {friends.length === 0 && <p className="muted">No friends yet. Add people you play with on the Friends page, or share the link.</p>}

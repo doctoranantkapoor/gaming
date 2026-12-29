@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { GAME_NAME } from './titan/brand';
 import type { Wallet } from './game/shop';
 import { LocalBackend, shortCode } from './backend/local';
 import { SupabaseBackend } from './backend/supabase';
@@ -192,10 +193,10 @@ export function pendingReferral(): string | null {
 
 export async function shareInvite(friendCode: string) {
   const url = referralLink(friendCode);
-  const text = 'Play 3D games with me on PlayForge! Sign up with my link and we both get 50 free Gems 💎';
+  const text = `Battle with me in ${GAME_NAME} — fight on the backs of giant sea creatures! Sign up with my link and we both get 50 free Gems 💎`;
   try {
     if (navigator.share) {
-      await navigator.share({ title: 'PlayForge', text, url });
+      await navigator.share({ title: GAME_NAME, text, url });
       return;
     }
   } catch {

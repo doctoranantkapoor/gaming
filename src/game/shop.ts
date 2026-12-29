@@ -5,13 +5,13 @@ export interface ShopItem {
   name: string;
   kind: ItemKind;
   price: number;
-  /** Free for PlayForge Plus members only. */
+  /** Free for TITANS Plus members only. */
   plus_only?: boolean;
-  /** Only from the Forge Pass (can't be bought). */
+  /** Only from the Titan Pass (can't be bought). */
   pass_only?: boolean;
 }
 
-/* ---------------- PlayForge Plus ---------------- */
+/* ---------------- TITANS Plus ---------------- */
 
 export interface PlusPlan {
   id: string;
@@ -34,7 +34,7 @@ export const PLUS_PERKS: { icon: string; title: string; text: string }[] = [
   { icon: '🎁', title: 'Double daily reward', text: '10 free Gems a day instead of 5.' },
   { icon: '✨', title: 'Exclusive Plus Aura', text: 'A golden aura only members can wear.' },
   { icon: '⭐', title: 'Gold PLUS name tag', text: 'Everyone sees you’re Plus in every game.' },
-  { icon: '🎟️', title: 'Forge Pass Premium included', text: 'Every month’s premium rewards, free while you’re a member.' },
+  { icon: '🎟️', title: 'Titan Pass Premium included', text: 'Every month’s premium rewards, free while you’re a member.' },
 ];
 
 export function isPlus(w: Wallet | null | undefined, now = Date.now()): boolean {
@@ -63,7 +63,7 @@ export interface Wallet {
   canClaimDaily: boolean;
   canSpin: boolean;
   spinsLeft?: number;
-  /** PlayForge Plus membership end (ms), if ever a member. */
+  /** TITANS Plus membership end (ms), if ever a member. */
   plusUntil?: number | null;
   canClaimPlus?: boolean;
   roundsRewardedToday: number;

@@ -231,7 +231,7 @@ export function PassStrip() {
       <span className="pass-strip-icon">🎟️</span>
       <span className="pass-strip-body">
         <b>
-          Forge Pass · {pass.name} {pass.premium && <span className="plus-tag">PREMIUM</span>}
+          Titan Pass · {pass.name} {pass.premium && <span className="plus-tag">PREMIUM</span>}
         </b>
         <span className="quest-track">
           <span className="quest-fill" style={{ width: `${(into / pass.tierXp) * 100}%` }} />

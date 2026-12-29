@@ -5,26 +5,14 @@ import { isPlus } from './game/shop';
 import type { Profile } from './backend/types';
 import { sfx } from './game/sfx';
 import Friends from './screens/Friends';
-const GamePage = lazy(() => import('./screens/GamePage'));
-const Practice = lazy(() => import('./screens/GamePage').then((m) => ({ default: m.Practice })));
 import Home from './screens/Home';
 import Onboarding from './screens/Onboarding';
 import ProfileScreen from './screens/Profile';
-const Room = lazy(() => import('./screens/Room'));
 const Shop = lazy(() => import('./screens/Shop'));
 const Plus = lazy(() => import('./screens/Plus'));
 const Pass = lazy(() => import('./screens/Pass'));
-const Ludo = lazy(() => import('./screens/Ludo'));
-const Puzzle = lazy(() => import('./screens/Puzzle'));
-const Cricket = lazy(() => import('./screens/Cricket'));
-const Carrom = lazy(() => import('./screens/Carrom'));
-const Sports = lazy(() => import('./screens/Sports'));
-const SportPlay = lazy(() => import('./screens/Sports').then((m) => ({ default: m.SportPlay })));
-const Classics = lazy(() => import('./screens/Classics'));
-const ClassicPlay = lazy(() => import('./screens/Classics').then((m) => ({ default: m.ClassicPlay })));
 import League from './screens/League';
 import { Gem } from './ui/Gem';
-const Studio = lazy(() => import('./screens/Studio'));
 const Titan = lazy(() => import('./screens/Titan'));
 import { AvatarIcon } from './ui/common';
 import { Logo } from './ui/Logo';
@@ -82,7 +70,7 @@ export default function App() {
     );
 
   const [page, arg] = route;
-  const fullscreen = page === 'titans' || page === 'room' || page === 'practice' || page === 'studio' || page === 'sport' || page === 'classic' || ((page === 'ludo' || page === 'snakes' || page === 'carrom') && !!arg);
+  const fullscreen = page === 'titans';
   return (
     <div className={`app ${fullscreen ? 'fullscreen' : ''}`}>
       {!fullscreen && <TopBar me={me} page={page ?? ''} />}
@@ -117,16 +105,10 @@ export default function App() {
   );
 }
 
-function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile }) {
+function Screen({ page, me }: { page?: string; arg?: string; me: Profile }) {
   switch (page) {
-    case 'game':
-      return <GamePage key={arg} id={arg!} me={me} />;
-    case 'practice':
-      return <Practice key={arg} id={arg!} me={me} />;
-    case 'room':
-      return <Room key={arg} code={arg!.toUpperCase()} me={me} />;
-    case 'studio':
-      return <Studio key={arg ?? 'new'} id={arg ?? 'new'} me={me} />;
+    case 'titans':
+      return <Titan me={me} />;
     case 'friends':
       return <Friends me={me} />;
     case 'me':
@@ -137,36 +119,16 @@ function Screen({ page, arg, me }: { page?: string; arg?: string; me: Profile })
       return <Plus me={me} />;
     case 'pass':
       return <Pass me={me} />;
-    case 'puzzle':
-      return <Puzzle me={me} />;
-    case 'cricket':
-      return <Cricket me={me} />;
-    case 'ludo':
-      return <Ludo key={arg ?? 'home'} code={arg} me={me} />;
     case 'league':
       return <League />;
-    case 'titans':
-      return <Titan me={me} />;
-    case 'carrom':
-      return <Carrom key={arg ?? 'home'} arg={arg} me={me} />;
-    case 'sports':
-      return <Sports key={arg ?? 'hub'} id={arg} me={me} />;
-    case 'sport':
-      return <SportPlay key={arg} id={arg ?? ''} me={me} />;
-    case 'classics':
-      return <Classics key={arg ?? 'hub'} id={arg} me={me} />;
-    case 'classic':
-      return <ClassicPlay key={arg} id={arg ?? ''} me={me} />;
-    case 'snakes':
-      return <Ludo kind="snakes" key={`snakes-${arg ?? 'home'}`} code={arg} me={me} />;
     default:
+      // The old games are gone: anything else goes to the Titans home.
       return <Home me={me} />;
   }
 }
 
 const NAV = [
   { id: '', label: 'Play', icon: '🎮' },
-  { id: 'studio', label: 'Create', icon: '🛠️' },
   { id: 'shop', label: 'Shop', icon: '💎' },
   { id: 'friends', label: 'Friends', icon: '👥' },
   { id: 'me', label: 'Me', icon: '😎' },
@@ -213,12 +175,12 @@ function TopBar({ me, page }: { me: Profile; page: string }) {
   }, []);
   return (
     <header className="topbar">
-      <button className="brand" onClick={() => nav('/')} aria-label="PlayForge home">
+      <button className="brand" onClick={() => nav('/')} aria-label="Home">
         <Logo />
       </button>
       <nav className="top-nav">
         {NAV.map((n) => (
-          <button key={n.id} className={page === n.id || (!page && !n.id) ? 'on' : ''} onClick={() => nav(n.id === 'studio' ? '/studio/new' : `/${n.id}`)}>
+          <button key={n.id} className={page === n.id || (!page && !n.id) ? 'on' : ''} onClick={() => nav(`/${n.id}`)}>
             {n.icon} {n.label}
             <NavBadge id={n.id} />
           </button>
@@ -245,7 +207,7 @@ function BottomNav({ page }: { page: string }) {
   return (
     <nav className="bottom-nav">
       {NAV.map((n) => (
-        <button key={n.id} className={page === n.id || (!page && !n.id) ? 'on' : ''} onClick={() => nav(n.id === 'studio' ? '/studio/new' : `/${n.id}`)}>
+        <button key={n.id} className={page === n.id || (!page && !n.id) ? 'on' : ''} onClick={() => nav(`/${n.id}`)}>
           <span>{n.icon}</span>
           {n.label}
           <NavBadge id={n.id} />
@@ -297,7 +259,7 @@ function PlusButton() {
     if (wallet?.canClaimPlus) toast('⭐ Your 450 monthly Plus Gems are ready!', { label: 'Claim', run: () => nav('/plus') });
   }, [wallet?.canClaimPlus]);
   return (
-    <button className={`plus-pill ${member ? 'member' : ''}`} onClick={() => nav('/plus')} aria-label="PlayForge Plus">
+    <button className={`plus-pill ${member ? 'member' : ''}`} onClick={() => nav('/plus')} aria-label="TITANS Plus">
       ⭐ {member ? 'Plus' : 'Get Plus'}
     </button>
   );

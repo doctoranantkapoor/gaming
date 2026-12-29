@@ -153,11 +153,11 @@ export function AvatarBuilder({ value, onChange, name = '', gender }: { value: A
                 onClick={() =>
                   isLocked
                     ? fromPass
-                      ? toast(`${x.name} is a Forge Pass reward 🎟️`, signedIn ? { label: 'Open Pass', run: () => nav('/pass') } : undefined)
+                      ? toast(`${x.name} is a Titan Pass reward 🎟️`, signedIn ? { label: 'Open Pass', run: () => nav('/pass') } : undefined)
                       : lockedToast(x.name, price)
                     : set({ hat: x.id })
                 }
-                title={isLocked ? (fromPass ? `${x.name} — Forge Pass reward` : `${x.name} — ${price} Gems`) : x.name}
+                title={isLocked ? (fromPass ? `${x.name} — Titan Pass reward` : `${x.name} — ${price} Gems`) : x.name}
                 aria-label={`Hat: ${x.name}${isLocked ? ' (locked)' : ''}`}
               >
                 <AvatarIcon avatar={{ ...value, hat: x.id }} size={40} />
@@ -181,7 +181,7 @@ export function AvatarBuilder({ value, onChange, name = '', gender }: { value: A
                 onClick={() =>
                   isLocked
                     ? plusOnly
-                      ? toast('✨ The Plus Aura is for PlayForge Plus members', signedIn ? { label: 'Get Plus', run: () => nav('/plus') } : undefined)
+                      ? toast('✨ The Plus Aura is for TITANS Plus members', signedIn ? { label: 'Get Plus', run: () => nav('/plus') } : undefined)
                       : lockedToast(x.name, price)
                     : set({ back: x.id })
                 }
@@ -314,7 +314,7 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
   const [email, setEmail] = useState('');
   const [gender, setGender] = useState<Gender | null>(null);
   const [avatar, setAvatar] = useState<Avatar>(() => randomAvatar('human'));
-  const [interests, setInterests] = useState<CategoryId[]>([]);
+  const interests: CategoryId[] = ['fight'];
   const [available, setAvailable] = useState<boolean | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -556,27 +556,11 @@ export default function Onboarding({ onDone }: { onDone: (p: Profile) => void })
             <button className="btn" onClick={() => setScreen('signup')}>
               ← Back
             </button>
-            <button className="btn primary big" onClick={() => setScreen('games')}>
-              Next →
+            <button className="btn primary big" disabled={busy} onClick={create}>
+              {busy ? 'Creating your account…' : `Let's play! 🎮`}
             </button>
           </div>
-        </div>
-      )}
-
-      {screen === 'games' && (
-        <div className="ob-card wide">
-          <h1>What do you want to play?</h1>
-          <p className="muted">Pick one or more. We’ll fill your home page with these — and build new ones just for you.</p>
-          <InterestPicker value={interests} onChange={setInterests} />
           {error && <p className="form-error">{error}</p>}
-          <div className="btn-row">
-            <button className="btn" onClick={() => setScreen('avatar')}>
-              ← Back
-            </button>
-            <button className="btn primary big" disabled={interests.length === 0 || busy} onClick={create}>
-              {busy ? 'Creating your account…' : interests.length ? `Let's play! 🎮` : 'Pick at least one'}
-            </button>
-          </div>
         </div>
       )}
 

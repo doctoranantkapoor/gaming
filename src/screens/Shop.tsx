@@ -412,7 +412,7 @@ function SpinWheel({ canSpin, onDone }: { canSpin: boolean; onDone: () => void }
 
 export function PayModal({ pack, itemId, plan, onClose }: { pack?: GemPack; itemId?: string; plan?: PlusPlan; onClose: () => void }) {
   const item = itemId ? SHOP_ITEMS.find((i) => i.id === itemId) : undefined;
-  const label = plan ? `PlayForge ${plan.name}` : pack ? pack.name ?? `${pack.gems} Gems` : item?.name ?? '';
+  const label = plan ? `TITANS ${plan.name}` : pack ? pack.name ?? `${pack.gems} Gems` : item?.name ?? '';
   const rupees = plan ? plan.price_inr : pack ? pack.price_inr ?? 0 : itemPriceInr(item?.price ?? 0);
   const [phone, setPhone] = useState(() => {
     try {
@@ -428,7 +428,7 @@ export function PayModal({ pack, itemId, plan, onClose }: { pack?: GemPack; item
   const ok = /^[6-9]\d{9}$/.test(digits) && (!email || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email));
 
   const pay = async () => {
-    if (!backend.checkout) return setError('Buying needs the online version of PlayForge.');
+    if (!backend.checkout) return setError('Buying needs the online version of TITANS.');
     setBusy(true);
     setError('');
     try {
@@ -487,7 +487,7 @@ export function PayModal({ pack, itemId, plan, onClose }: { pack?: GemPack; item
         <button className="btn primary big pay-btn" disabled={!ok || busy}>
           {busy ? 'Opening secure payment…' : `Pay ${formatINR(rupees)}`}
         </button>
-        <p className="muted small pay-note">🔒 Secure payment by Cashfree · UPI, cards, netbanking & wallets. Gems can only be used in PlayForge.</p>
+        <p className="muted small pay-note">🔒 Secure payment by Cashfree · UPI, cards, netbanking & wallets. Gems can only be used in TITANS.</p>
         <p className="muted small pay-note">
           By paying you agree to our <a href="/terms">Terms</a> and <a href="/refunds">Refunds policy</a>.
         </p>
@@ -502,7 +502,7 @@ function PlusBanner({ wallet }: { wallet: Wallet | null }) {
     <button className={`plus-banner ${member ? 'member' : ''}`} onClick={() => nav('/plus')}>
       <span className="plus-star">⭐</span>
       <span className="plus-banner-text">
-        <b>{member ? 'You’re PlayForge Plus' : 'Get PlayForge Plus'}</b>
+        <b>{member ? 'You’re TITANS Plus' : 'Get TITANS Plus'}</b>
         <span>{member ? '10% off is already applied to these prices.' : '450 Gems every month · 10% off · 2 daily spins · golden Aura — from ₹149'}</span>
       </span>
       <span className="btn small">{member ? 'Manage' : 'See Plus'}</span>
