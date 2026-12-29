@@ -6,7 +6,7 @@
  * Pure game rules, no drawing: the same code runs the match on a phone, in tests and (later) on the
  * host of an online match.
  */
-import { KINDS, NO_LAND, SEA_R, deckAt, dirToLocal, groundAt, moveTitans, rng, titanLift, toLocal, toWorld, wrapAngle, type Titan, makeTitans } from './world';
+import { KINDS, NO_LAND, SEA_R, STEP_UP, deckAt, dirToLocal, groundAt, moveTitans, rng, titanLift, toLocal, toWorld, wrapAngle, type Titan, makeTitans } from './world';
 import type { Avatar } from '../game/avatar';
 
 /* ---------------- weapons ---------------- */
@@ -479,18 +479,24 @@ export class Match {
     for (const q of this.players) if (q.alive && q.drive === ti) return q.id;
     return -1;
   }
-  /** Ground (or roof, or rock top) under a point. */
-  support(x: number, z: number): { h: number; titan: number } {
+  /**
+   * Ground under a point: the land, a rock top, or a floor, step or roof. With `below`, only what's
+   * no higher than that (so inside a house you stand on its floor, not on its roof).
+   */
+  support(x: number, z: number, below = Infinity): { h: number; titan: number } {
     const g = groundAt(this.titans, x, z, this.time);
     if (g.titan < 0) return g;
     const t = this.titans[g.titan];
     const l = toLocal(t, x, z);
     const lift = titanLift(t, this.time);
     let h = g.h;
+    const cap = below - lift;
+    for (const b of t.deck.buildings) {
+      if (l.x < b.lo.x || l.x > b.hi.x || l.z < b.lo.z || l.z > b.hi.z) continue;
+      for (const q of b.boxes) if (q.y1 <= cap && q.y1 + lift > h && l.x >= q.x0 && l.x <= q.x1 && l.z >= q.z0 && l.z <= q.z1) h = q.y1 + lift;
+    }
     for (const o of t.deck.obstacles) {
-      if (o.kind === 'house' || o.kind === 'tower') {
-        if (Math.abs(l.x - o.x) < o.w / 2 && Math.abs(l.z - o.z) < o.d / 2) h = Math.max(h, o.y + o.h + lift);
-      } else if (o.kind === 'rock') {
+      if (o.kind === 'rock') {
         const d = Math.hypot(l.x - o.x, l.z - o.z);
         if (d < o.r * 0.85) h = Math.max(h, o.y + o.h * Math.sqrt(1 - (d / o.r) ** 2) + lift);
       }
@@ -767,9 +773,11 @@ export class Match {
 
     const ox = p.x;
     const oz = p.z;
+    const oy = p.y;
     p.x += p.vx * dt;
     p.z += p.vz * dt;
     p.y += p.vy * dt;
+    if (p.vy > 0) this.ceiling(p, oy);
     // The edge of the sea.
     const r = Math.hypot(p.x, p.z);
     if (r > SEA_R) {
@@ -778,7 +786,7 @@ export class Match {
     }
     if (p.mode !== 'swim') this.collide(p);
 
-    const g = this.support(p.x, p.z);
+    const g = this.support(p.x, p.z, Math.max(oy, p.y) + STEP_UP + 0.05);
     const land = g.h !== NO_LAND && g.h > SEA_Y;
     switch (p.mode) {
       case 'walk': {
@@ -856,6 +864,31 @@ export class Match {
     }
   }
 
+  /** Jumping up inside a building: bump your head on the ceiling. */
+  private ceiling(p: Player, oy: number) {
+    for (const t of this.titans) {
+      if (t.phase === 'gone' || !t.deck.buildings.length) continue;
+      const dx = p.x - t.x;
+      const dz = p.z - t.z;
+      if (dx * dx + dz * dz > (t.deck.reach + 2) ** 2) continue;
+      const lift = titanLift(t, this.time);
+      const l = toLocal(t, p.x, p.z);
+      const head = p.y - lift + BODY_H;
+      const was = oy - lift + BODY_H;
+      for (const b of t.deck.buildings) {
+        if (l.x < b.lo.x || l.x > b.hi.x || l.z < b.lo.z || l.z > b.hi.z) continue;
+        for (const q of b.boxes) {
+          if (q.y0 < was - 0.05 || q.y0 > head) continue;
+          const r = BODY_R * 0.7;
+          if (l.x < q.x0 - r || l.x > q.x1 + r || l.z < q.z0 - r || l.z > q.z1 + r) continue;
+          p.y = q.y0 + lift - BODY_H;
+          p.vy = Math.min(0, p.vy);
+          return;
+        }
+      }
+    }
+  }
+
   /** Bump into trees, rocks and walls on the Titan you're on (or over). */
   private collide(p: Player) {
     for (const t of this.titans) {
@@ -868,7 +901,43 @@ export class Match {
       let lx = l.x;
       let lz = l.z;
       let moved = false;
+      // Walls, steps and furniture: slide along them (low ones you just step onto).
+      const feet = p.y - lift;
+      for (const b of t.deck.buildings) {
+        if (lx < b.lo.x - BODY_R || lx > b.hi.x + BODY_R || lz < b.lo.z - BODY_R || lz > b.hi.z + BODY_R) continue;
+        if (feet > b.hi.y || feet + BODY_H < b.lo.y) continue;
+        for (let pass = 0; pass < 2; pass++)
+          for (const q of b.boxes) {
+            if (q.y1 <= feet + STEP_UP || q.y0 >= feet + BODY_H - 0.05) continue;
+            // Steps and floor edges: only your middle counts, so you can climb up onto them.
+            const R = q.m === 'stair' || q.m === 'floor' || q.m === 'roof' ? 0.12 : BODY_R;
+            const cx = Math.max(q.x0, Math.min(q.x1, lx));
+            const cz = Math.max(q.z0, Math.min(q.z1, lz));
+            const ex = lx - cx;
+            const ez = lz - cz;
+            const d2 = ex * ex + ez * ez;
+            if (d2 >= R * R) continue;
+            if (d2 > 1e-8) {
+              const d = Math.sqrt(d2);
+              lx = cx + (ex / d) * R;
+              lz = cz + (ez / d) * R;
+            } else {
+              // Inside the box: out the nearest side.
+              const px0 = lx - q.x0;
+              const px1 = q.x1 - lx;
+              const pz0 = lz - q.z0;
+              const pz1 = q.z1 - lz;
+              const m = Math.min(px0, px1, pz0, pz1);
+              if (m === px0) lx = q.x0 - R;
+              else if (m === px1) lx = q.x1 + R;
+              else if (m === pz0) lz = q.z0 - R;
+              else lz = q.z1 + R;
+            }
+            moved = true;
+          }
+      }
       for (const o of t.deck.obstacles) {
+        if (o.kind === 'house' || o.kind === 'tower') continue;
         const top = o.y + o.h + lift;
         if (p.y >= top - 0.25 || p.y + BODY_H < o.y + lift) continue;
         if (o.r > 0) {
@@ -1076,7 +1145,20 @@ export class Match {
       const ld = dirToLocal(ti, d.x, d.z);
       const O = { x: lo.x, y: o.y - lift, z: lo.z };
       const D = { x: ld.x, y: d.y, z: ld.z };
+      for (const b of ti.deck.buildings) {
+        const tb = rayBox(O, D, b.lo.x, b.lo.y, b.lo.z, b.hi.x, b.hi.y, b.hi.z);
+        if (tb === null || tb >= best) continue;
+        for (const q of b.boxes) {
+          const t = rayBox(O, D, q.x0, q.y0, q.z0, q.x1, q.y1, q.z1);
+          if (t !== null && t < best) {
+            best = t;
+            who = -1;
+            head = false;
+          }
+        }
+      }
       for (const ob of ti.deck.obstacles) {
+        if (ob.kind === 'house' || ob.kind === 'tower') continue;
         let t: number | null;
         if (ob.r > 0) {
           const solidR = ob.kind === 'rock' ? ob.r : ob.kind === 'crystal' ? 0.8 : 0.45;
@@ -1191,7 +1273,7 @@ export class Match {
     if (q.juices) drops.push({ item: 'juice', n: q.juices });
     drops.forEach((what, i) => {
       const a = (i / Math.max(1, drops.length)) * Math.PI * 2;
-      this.dropLoot(q.x + Math.sin(a) * 0.9, q.z + Math.cos(a) * 0.9, what, -1);
+      this.dropLoot(q.x + Math.sin(a) * 0.9, q.z + Math.cos(a) * 0.9, what, -1, q.y);
     });
     if (back) this.comeBack(q);
   }
@@ -1223,8 +1305,8 @@ export class Match {
     q.brain = undefined;
   }
 
-  private dropLoot(x: number, z: number, what: What, from: number) {
-    const g = groundAt(this.titans, x, z, this.time);
+  private dropLoot(x: number, z: number, what: What, from: number, y = Infinity) {
+    const g = this.support(x, z, y + 0.6);
     let l: Loot;
     if (g.titan < 0 || g.h < SEA_Y) l = { id: this.newId(), titan: -1, x, z, y: SEA_Y, what, taken: false, from, fromUntil: this.time + 2 };
     else {
@@ -1346,7 +1428,7 @@ export class Match {
         const worse = WEAPONS[p.slots[1]!].tier <= WEAPONS[p.slots[2]!].tier ? 1 : 2;
         if (w.tier <= WEAPONS[p.slots[worse]!].tier) return false;
         const old = p.slots[worse]!;
-        this.dropLoot(at.x + 0.6, at.z + 0.6, { w: old, ammo: Math.max(WEAPONS[old].mag, p.spare[worse] + p.mag[worse]) }, p.id);
+        this.dropLoot(at.x + 0.6, at.z + 0.6, { w: old, ammo: Math.max(WEAPONS[old].mag, p.spare[worse] + p.mag[worse]) }, p.id, p.y);
         slot = worse;
       }
       p.slots[slot] = what.w;

@@ -123,6 +123,8 @@ export interface Deck {
   cannons: Spot[];
   /** The steering wheel near the head: whoever stands at it can drive the Titan. */
   helm: Spot;
+  /** Houses (and the King's tower) you can walk into. */
+  buildings: Building[];
   /** Roughly how far from its middle the land reaches (for quick checks). */
   reach: number;
 }
@@ -131,6 +133,379 @@ export const NO_LAND = -100;
 /** Where the steering wheel stands, as a share of the half-length towards the head. */
 export const HELM_Z = 0.68;
 const RIM = 1.1;
+
+/* ---------------- buildings you can walk into ---------------- */
+
+export type BoxMat = 'wall' | 'floor' | 'roof' | 'parapet' | 'stair' | 'brick' | 'furn';
+export type Furn = 'bed' | 'cupboard' | 'tank';
+/** A solid box in a Titan's local frame: walls, floors, steps, furniture. */
+export interface Box {
+  x0: number;
+  y0: number;
+  z0: number;
+  x1: number;
+  y1: number;
+  z1: number;
+  m: BoxMat;
+  f?: Furn;
+}
+/** A doorway or window (for drawing frames): centre on the wall's outer face and the way it faces. */
+export interface Hole {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+  y0: number;
+  y1: number;
+  w: number;
+  door: boolean;
+}
+export interface Room {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  y: number;
+}
+export interface Building {
+  kind: 'house' | 'tower';
+  x: number;
+  z: number;
+  /** Lowest ground under it, the ground-floor top and the roof top. */
+  y: number;
+  floor: number;
+  top: number;
+  /** Which wall colour (houses). */
+  tint: number;
+  boxes: Box[];
+  holes: Hole[];
+  /** Front and back doors: the middle of the doorway and the way out. */
+  doors: { x: number; z: number; nx: number; nz: number; room: number }[];
+  rooms: Room[];
+  /** Doorways between rooms (the way from the first room into the second). */
+  gaps: { x: number; z: number; nx: number; nz: number }[];
+  /** The house itself and its outside stairs (to walk round). */
+  core: { x0: number; z0: number; x1: number; z1: number };
+  /** The way up, step by step: from outside on the ground to the top (for computer players). */
+  path: Spot[];
+  /** Outside stairs up to the roof: in front of the first step, the top step, and on the roof. */
+  stairs: { foot: { x: number; z: number }; top: { x: number; z: number }; roof: { x: number; z: number } } | null;
+  lo: { x: number; y: number; z: number };
+  hi: { x: number; y: number; z: number };
+}
+
+/** How high a step you can walk up without jumping. */
+export const STEP_UP = 0.55;
+const WALL = 0.25;
+const STOREY = 3.1;
+const SLAB = 0.3;
+const PARAPET = 0.95;
+const RISE = 0.42;
+
+type Opening = { c: number; w: number; y0: number; y1: number };
+
+/** Cut doorways and windows out of a straight wall from a0 to a1 (along the wall), y from yb to yt. */
+function wallRun(a0: number, a1: number, yb: number, yt: number, holes: Opening[], put: (s0: number, s1: number, y0: number, y1: number) => void) {
+  let at = a0;
+  for (const o of [...holes].sort((p, q) => p.c - q.c)) {
+    const s0 = o.c - o.w / 2;
+    const s1 = o.c + o.w / 2;
+    if (s0 > at + 0.01) put(at, s0, yb, yt);
+    if (o.y0 > yb + 0.01) put(s0, s1, yb, o.y0);
+    if (o.y1 < yt - 0.01) put(s0, s1, o.y1, yt);
+    at = s1;
+  }
+  if (a1 > at + 0.01) put(at, a1, yb, yt);
+}
+
+function finish(b: Omit<Building, 'lo' | 'hi'>): Building {
+  const lo = { x: Infinity, y: Infinity, z: Infinity };
+  const hi = { x: -Infinity, y: -Infinity, z: -Infinity };
+  for (const q of b.boxes) {
+    lo.x = Math.min(lo.x, q.x0);
+    lo.y = Math.min(lo.y, q.y0);
+    lo.z = Math.min(lo.z, q.z0);
+    hi.x = Math.max(hi.x, q.x1);
+    hi.y = Math.max(hi.y, q.y1);
+    hi.z = Math.max(hi.z, q.z1);
+  }
+  return { ...b, lo, hi };
+}
+
+/**
+ * A flat-roofed house: two rooms (front and back door, a doorway between), windows, a bed or a
+ * cupboard in each room, outside stairs up to a roof with a low wall round it and a water tank.
+ * `alongX`: the long side runs along x. Returns the building and the loot crate spots inside it.
+ */
+export function makeHouse(cx: number, cz: number, long: number, short: number, alongX: boolean, R: () => number, at: (x: number, z: number) => number): { b: Building; crates: Spot[] } {
+  const L2 = long / 2;
+  const S2 = short / 2;
+  // House frame: u along the long side, v across it.
+  const P = (u: number, v: number) => (alongX ? { x: cx + u, z: cz + v } : { x: cx + v, z: cz + u });
+  const N = (nu: number, nv: number) => (alongX ? { nx: nu, nz: nv } : { nx: nv, nz: nu });
+  const boxes: Box[] = [];
+  const B = (u0: number, u1: number, v0: number, v1: number, y0: number, y1: number, m: BoxMat, f?: Furn) => {
+    const a = P(u0, v0);
+    const c = P(u1, v1);
+    boxes.push({ x0: Math.min(a.x, c.x), x1: Math.max(a.x, c.x), z0: Math.min(a.z, c.z), z1: Math.max(a.z, c.z), y0, y1, m, ...(f ? { f } : {}) });
+  };
+  const ground = (u: number, v: number) => {
+    const p = P(u, v);
+    return at(p.x, p.z);
+  };
+  let top = -Infinity;
+  let low = Infinity;
+  for (let u = -L2; u <= L2 + 0.01; u += 0.5)
+    for (let v = -S2; v <= S2 + 0.01; v += 0.5) {
+      const h = ground(Math.min(u, L2), Math.min(v, S2));
+      top = Math.max(top, h);
+      low = Math.min(low, h);
+    }
+  for (let u = -L2 - 1.5; u <= L2 + 1.5; u += 0.75)
+    for (const v of [-S2, 0, S2 + 0.6, S2 + 1.2]) low = Math.min(low, ground(u, v));
+  const floor = top + 0.15;
+  const base = low - 0.4;
+  const ceil = floor + STOREY;
+  const roof = ceil + SLAB;
+
+  // Two rooms if it's long enough (a thin wall with a doorway between them).
+  const split = long >= 7.4;
+  const pu = split ? (R() - 0.5) * 0.8 : 0;
+  const pv = (R() * 2 - 1) * (S2 - WALL - 0.9);
+  const rooms: [number, number][] = split
+    ? [
+        [-L2 + WALL, pu - 0.08],
+        [pu + 0.08, L2 - WALL],
+      ]
+    : [[-L2 + WALL, L2 - WALL]];
+  const dvF = (R() * 2 - 1) * (S2 - WALL - 0.95);
+  const dvB = (R() * 2 - 1) * (S2 - WALL - 0.95);
+  const DW = 1.4;
+  const DH = 2.3;
+  const holes: Hole[] = [];
+  const hole = (u: number, v: number, nu: number, nv: number, o: Opening, door: boolean) => {
+    const p = P(u, v);
+    holes.push({ ...p, ...N(nu, nv), y0: o.y0, y1: o.y1, w: o.w, door });
+  };
+  const win = (c: number): Opening => ({ c, w: 1.2, y0: floor + 1.0, y1: floor + 2.1 });
+
+  // Short walls (doors), across v.
+  for (const [s, dv] of [
+    [1, dvF],
+    [-1, dvB],
+  ] as const) {
+    const ops: Opening[] = [{ c: dv, w: DW, y0: floor, y1: floor + DH }];
+    const wv = -Math.sign(dv || 1) * (S2 - WALL - 1.0);
+    if (Math.abs(wv - dv) > DW / 2 + 0.6 + 0.3) ops.push(win(wv));
+    const u0 = s > 0 ? L2 - WALL : -L2;
+    wallRun(-S2 + WALL, S2 - WALL, floor, ceil, ops, (a, b, y0, y1) => B(u0, u0 + WALL, a, b, y0, y1, 'wall'));
+    for (const o of ops) hole(s * L2, o.c, s, 0, o, o.y0 === floor);
+  }
+  // Long walls: windows on one side (one per room); the stairs run up the other side.
+  {
+    const ops = rooms.map(([a, b]) => win((a + b) / 2));
+    wallRun(-L2, L2, floor, ceil, ops, (a, b, y0, y1) => B(a, b, -S2, -S2 + WALL, y0, y1, 'wall'));
+    for (const o of ops) hole(o.c, -S2, 0, -1, o, false);
+    wallRun(-L2, L2, floor, ceil, [], (a, b, y0, y1) => B(a, b, S2 - WALL, S2, y0, y1, 'wall'));
+  }
+  const gaps: { x: number; z: number; nx: number; nz: number }[] = [];
+  if (split) {
+    wallRun(-S2 + WALL, S2 - WALL, floor, ceil, [{ c: pv, w: 1.3, y0: floor, y1: floor + 2.2 }], (a, b, y0, y1) => B(pu - 0.08, pu + 0.08, a, b, y0, y1, 'wall'));
+    gaps.push({ ...P(pu, pv), ...N(1, 0) });
+  }
+  // Floor, roof, and the low wall round the roof.
+  B(-L2, L2, -S2, S2, base, floor, 'floor');
+  B(-L2, L2, -S2, S2, ceil, roof, 'roof');
+  const pt = 0.2;
+  const ptop = roof + PARAPET;
+  B(-L2, L2, -S2, -S2 + pt, roof, ptop, 'parapet');
+  B(L2 - pt, L2, -S2 + pt, S2 - pt, roof, ptop, 'parapet');
+  B(-L2, -L2 + pt, -S2 + pt, S2 - pt, roof, ptop, 'parapet');
+
+  // Outside stairs along the long side, up to a gap in the roof wall.
+  const dir = R() < 0.5 ? 1 : -1;
+  const uf = -dir * (L2 - 0.35);
+  const g0 = ground(uf - dir * 0.5, S2 + 0.55);
+  const n = Math.max(2, Math.ceil((roof - g0) / RISE));
+  const r = (roof - g0) / n;
+  const run = 0.42;
+  let landA = 0;
+  let landB = 0;
+  for (let i = 0; i < n; i++) {
+    const a = uf + dir * i * run;
+    const b = i === n - 1 ? uf + dir * (i * run + 1.45) : uf + dir * (i + 1) * run;
+    B(Math.min(a, b), Math.max(a, b), S2, S2 + 1.1, base, g0 + (i + 1) * r, 'stair');
+    if (i === n - 1) {
+      landA = Math.min(a, b);
+      landB = Math.max(a, b);
+    }
+  }
+  if (landA > -L2 + 0.01) B(-L2, landA, S2 - pt, S2, roof, ptop, 'parapet');
+  if (landB < L2 - 0.01) B(landB, L2, S2 - pt, S2, roof, ptop, 'parapet');
+  const landC = (landA + landB) / 2;
+  const stairs = { foot: P(uf - dir * 1.25, S2 + 0.55), top: P(landC, S2 + 0.55), roof: P(landC, S2 - 1.2) };
+  const path: Spot[] = [
+    { ...stairs.foot, y: ground(uf - dir * 1.25, S2 + 0.55) },
+    { ...stairs.top, y: roof },
+    { ...stairs.roof, y: roof },
+  ];
+  const c0 = P(-L2, -S2);
+  const c1 = P(L2, S2 + 1.1);
+  const core = { x0: Math.min(c0.x, c1.x), x1: Math.max(c0.x, c1.x), z0: Math.min(c0.z, c1.z), z1: Math.max(c0.z, c1.z) };
+
+  // Steps down from each door when the ground outside is lower.
+  for (const [s, dv] of [
+    [1, dvF],
+    [-1, dvB],
+  ] as const) {
+    const drop = floor - ground(s * (L2 + 0.7), dv);
+    if (drop <= 0.4) continue;
+    const k = Math.ceil(drop / 0.4) - 1;
+    const rr = drop / (k + 1);
+    for (let i = 0; i < k; i++) {
+      const a = s * (L2 + i * 0.45);
+      const b = s * (L2 + (i + 1) * 0.45);
+      B(Math.min(a, b), Math.max(a, b), dv - 0.85, dv + 0.85, base, floor - (i + 1) * rr, 'stair');
+    }
+  }
+
+  // Furniture: a bed (or a cupboard) against a wall in each room, away from its door.
+  const doorsOf = (i: number) => (split ? [i === 1 ? dvF : dvB] : [dvF, dvB]);
+  const crates: Spot[] = [];
+  rooms.forEach(([a, b], i) => {
+    const uc = (a + b) / 2;
+    const dvAvg = doorsOf(i).reduce((s, v) => s + v, 0) / doorsOf(i).length;
+    const side = dvAvg > 0 ? -1 : 1;
+    const inner = side * (S2 - WALL);
+    const cupboard = side > 0 && R() < 0.5;
+    if (cupboard) B(uc - 0.6, uc + 0.6, Math.min(inner, inner - side * 0.55), Math.max(inner, inner - side * 0.55), floor, floor + 1.9, 'furn', 'cupboard');
+    else B(uc - 0.95, uc + 0.95, Math.min(inner, inner - side * 1.0), Math.max(inner, inner - side * 1.0), floor, floor + 0.5, 'furn', 'bed');
+    const c = P(uc, -side * 0.45);
+    crates.push({ x: c.x, z: c.z, y: floor });
+  });
+  // A water tank on the roof (cover up there), at the far end from the stairs.
+  const tu = -dir * (L2 - 1.0);
+  B(tu - 0.55, tu + 0.55, -S2 + 0.45, -S2 + 1.55, roof, roof + 1.25, 'furn', 'tank');
+  if (R() < 0.5) {
+    const c = P(dir * 0.6, -0.3);
+    crates.push({ x: c.x, z: c.z, y: roof });
+  }
+
+  const doors = [
+    { ...P(L2 - WALL / 2, dvF), ...N(1, 0), room: split ? 1 : 0 },
+    { ...P(-L2 + WALL / 2, dvB), ...N(-1, 0), room: 0 },
+  ];
+  const roomBoxes = rooms.map(([a, b]) => {
+    const p = P(a, -S2 + WALL);
+    const q = P(b, S2 - WALL);
+    return { x0: Math.min(p.x, q.x), x1: Math.max(p.x, q.x), z0: Math.min(p.z, q.z), z1: Math.max(p.z, q.z), y: floor };
+  });
+  const b = finish({ kind: 'house', x: cx, z: cz, y: base, floor, top: roof, tint: Math.floor(R() * 7), boxes, holes, doors, rooms: roomBoxes, gaps, stairs, core, path });
+  return { b, crates };
+}
+
+/**
+ * The King's brick watchtower: a door, stairs inside up to a second floor and on to the roof, slit
+ * windows on both floors, and a battlement round the top.
+ */
+export function makeTower(cx: number, cz: number, at: (x: number, z: number) => number): { b: Building; crates: Spot[] } {
+  const H = 3;
+  const T = 0.35;
+  const I = H - T;
+  const boxes: Box[] = [];
+  const B = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, m: BoxMat) => boxes.push({ x0: cx + x0, x1: cx + x1, z0: cz + z0, z1: cz + z1, y0, y1, m });
+  let top = -Infinity;
+  let low = Infinity;
+  for (let x = -H; x <= H + 0.01; x += 0.5)
+    for (let z = -H - 1.5; z <= H + 0.01; z += 0.5) {
+      const h = at(cx + x, cz + z);
+      if (z >= -H) top = Math.max(top, h);
+      low = Math.min(low, h);
+    }
+  const F0 = top + 0.15;
+  const F1 = F0 + 4.2;
+  const F2 = F1 + 4.2;
+  const base = low - 0.5;
+  const yt = F2 + 1.1;
+  const holes: Hole[] = [];
+  const op = (c: number, w: number, y0: number, y1: number): Opening => ({ c, w, y0, y1 });
+  const walls: { ops: Opening[]; put: (a: number, b: number, y0: number, y1: number) => void; hole: (c: number) => { x: number; z: number; nx: number; nz: number } }[] = [
+    { ops: [op(0.7, 1.4, F0, F0 + 2.4), op(-1.0, 0.9, F1 + 1.0, F1 + 2.0)], put: (a, b, y0, y1) => B(a, b, -H, -I, y0, y1, 'brick'), hole: (c) => ({ x: cx + c, z: cz - H, nx: 0, nz: -1 }) },
+    { ops: [op(0.5, 0.9, F0 + 1.0, F0 + 2.0), op(-1.2, 0.9, F1 + 1.0, F1 + 2.0)], put: (a, b, y0, y1) => B(a, b, I, H, y0, y1, 'brick'), hole: (c) => ({ x: cx + c, z: cz + H, nx: 0, nz: 1 }) },
+    { ops: [op(0, 0.9, F0 + 1.0, F0 + 2.0), op(-2.0, 0.8, F1 + 1.0, F1 + 2.0)], put: (a, b, y0, y1) => B(I, H, a, b, y0, y1, 'brick'), hole: (c) => ({ x: cx + H, z: cz + c, nx: 1, nz: 0 }) },
+    { ops: [op(2.05, 0.8, F1 + 1.0, F1 + 2.0)], put: (a, b, y0, y1) => B(-H, -I, a, b, y0, y1, 'brick'), hole: (c) => ({ x: cx - H, z: cz + c, nx: -1, nz: 0 }) },
+  ];
+  walls.forEach((w, i) => {
+    // The x walls run the full width; the z walls fit between them.
+    const [a0, a1] = i < 2 ? [-H, H] : [-I, I];
+    wallRun(a0, a1, F0, yt, w.ops, w.put);
+    for (const o of w.ops) holes.push({ ...w.hole(o.c), y0: o.y0, y1: o.y1, w: o.w, door: o.y0 === F0 && o.y1 - o.y0 > 2 });
+  });
+  B(-H, H, -H, H, base, F0, 'floor');
+  // Stairs up the west wall to the first floor, then up the east wall to the roof.
+  const z0 = -2.3;
+  const zTop1 = z0 + 9 * RISE;
+  for (let k = 1; k <= 9; k++) B(-I, -1.55, z0 + (k - 1) * RISE, z0 + k * RISE, base, F0 + k * RISE, 'stair');
+  B(-1.55, I, -I, I, F1 - SLAB, F1, 'floor');
+  B(-I, -1.55, zTop1, I, F1 - SLAB, F1, 'floor');
+  const z2 = 2.3;
+  const zTop2 = z2 - 9 * RISE;
+  for (let k = 1; k <= 9; k++) B(1.55, I, z2 - k * RISE, z2 - (k - 1) * RISE, F1 - SLAB, F1 + k * RISE, 'stair');
+  B(-I, 1.55, -I, I, F2 - SLAB, F2, 'roof');
+  B(1.55, I, -I, zTop2, F2 - SLAB, F2, 'roof');
+  // Steps down from the door when the ground outside is lower.
+  const drop = F0 - at(cx + 0.7, cz - H - 0.7);
+  if (drop > 0.4) {
+    const k = Math.ceil(drop / 0.4) - 1;
+    const rr = drop / (k + 1);
+    for (let i = 0; i < k; i++) B(-0.2, 1.6, -H - (i + 1) * 0.45, -H - i * 0.45, base, F0 - (i + 1) * rr, 'stair');
+  }
+  const crates: Spot[] = [
+    { x: cx + 0.6, z: cz + 0.7, y: F0 },
+    { x: cx + 0.1, z: cz - 0.2, y: F1 },
+    { x: cx - 0.6, z: cz + 0.4, y: F2 },
+  ];
+  const b = finish({
+    kind: 'tower',
+    x: cx,
+    z: cz,
+    y: base,
+    floor: F0,
+    top: F2,
+    tint: 0,
+    boxes,
+    holes,
+    doors: [{ x: cx + 0.7, z: cz - H + T / 2, nx: 0, nz: -1, room: 0 }],
+    rooms: [{ x0: cx - I, z0: cz - I, x1: cx + I, z1: cz + I, y: F0 }],
+    gaps: [],
+    stairs: null,
+    core: { x0: cx - H, z0: cz - H, x1: cx + H, z1: cz + H },
+    path: [
+      { x: cx + 0.7, z: cz - H - 1.4, y: at(cx + 0.7, cz - H - 1.4) },
+      { x: cx + 0.7, z: cz - 1.8, y: F0 },
+      { x: cx - 2.1, z: cz - 2.5, y: F0 },
+      { x: cx - 2.1, z: cz + 2.15, y: F1 },
+      { x: cx + 0.5, z: cz + 2.0, y: F1 },
+      { x: cx + 2.1, z: cz + 2.5, y: F1 },
+      { x: cx + 2.1, z: cz - 2.2, y: F2 },
+      { x: cx - 0.6, z: cz + 0.2, y: F2 },
+    ],
+  });
+  return { b, crates };
+}
+
+/** The building whose rooms contain this local point at about this height (-1 if none). */
+export function buildingAt(d: Deck, x: number, z: number, y: number): { b: number; room: number } {
+  for (let i = 0; i < d.buildings.length; i++) {
+    const b = d.buildings[i];
+    if (x < b.lo.x || x > b.hi.x || z < b.lo.z || z > b.hi.z) continue;
+    for (let r = 0; r < b.rooms.length; r++) {
+      const q = b.rooms[r];
+      if (x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1 && y > q.y - 1 && y < b.top - 1) return { b: i, room: r };
+    }
+  }
+  return { b: -1, room: -1 };
+}
 
 function deckHeight(k: Kind, x: number, z: number, seed: number) {
   const hx = k.W / 2;
@@ -153,7 +528,7 @@ export function makeDeck(k: Kind, seed: number): Deck {
   const nz = Math.ceil(k.L) + 1;
   const h = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = deckHeight(k, -hx + i, -hz + j, seed);
-  const deck: Deck = { kind: k, hx, hz, nx, nz, h, obstacles: [], crates: [], cannons: [], helm: { x: 0, z: 0, y: 0 }, reach: Math.max(hx, hz) };
+  const deck: Deck = { kind: k, hx, hz, nx, nz, h, obstacles: [], crates: [], cannons: [], helm: { x: 0, z: 0, y: 0 }, buildings: [], reach: Math.max(hx, hz) };
   const at = (x: number, z: number) => deckAt(deck, x, z);
   deck.helm = { x: 0, z: hz * HELM_Z, y: at(0, hz * HELM_Z) };
   const ell = (x: number, z: number) => (x / hx) ** 2 + (z / hz) ** 2;
@@ -161,7 +536,7 @@ export function makeDeck(k: Kind, seed: number): Deck {
     Math.max(Math.abs(at(x + s, z) - at(x - s, z)), Math.abs(at(x, z + s) - at(x, z - s)));
   const obs = deck.obstacles;
   const free = (x: number, z: number, r: number) =>
-    !obs.some((o) => Math.hypot(o.x - x, o.z - z) < r + (o.r || Math.max(o.w, o.d) / 2)) &&
+    !obs.some((o) => (o.r > 0 ? Math.hypot(o.x - x, o.z - z) < r + o.r : Math.abs(o.x - x) < r + o.w / 2 && Math.abs(o.z - z) < r + o.d / 2)) &&
     !deck.cannons.some((c) => Math.hypot(c.x - x, c.z - z) < r + 3) &&
     Math.hypot(deck.helm.x - x, deck.helm.z - z) > r + 4 &&
     !deck.crates.some((c) => Math.hypot(c.x - x, c.z - z) < r + 1.5);
@@ -186,18 +561,39 @@ export function makeDeck(k: Kind, seed: number): Deck {
     }
     deck.cannons.push({ x: best.x, z: best.z, y: at(best.x, best.z) });
   }
-  // Houses (and a tower on the King).
-  for (let i = 0, t = 0; i < k.houses && t < 200; t++) {
-    const p = randIn(0.5);
-    const turned = R() < 0.5;
-    const w = turned ? 5 + R() * 2 : 7 + R() * 2;
-    const d = turned ? 7 + R() * 2 : 5 + R() * 2;
-    if (!free(p.x, p.z, 6) || slope(p.x, p.z, 3) > 2.6) continue;
-    const y = Math.min(at(p.x - w / 2, p.z - d / 2), at(p.x + w / 2, p.z + d / 2), at(p.x + w / 2, p.z - d / 2), at(p.x - w / 2, p.z + d / 2));
-    obs.push({ kind: 'house', x: p.x, z: p.z, y, r: 0, h: 3.8, w, d, color: [0xffd166, 0xef476f, 0x06d6a0, 0x4cc9f0, 0xf78c6b, 0xc77dff][Math.floor(R() * 6)] });
+  // The King's watchtower in the middle, then houses (each with loot inside).
+  const houseCrates: Spot[] = [];
+  const addBuilding = (b: Building, kind: 'house' | 'tower', crates: Spot[]) => {
+    deck.buildings.push(b);
+    obs.push({ kind, x: (b.lo.x + b.hi.x) / 2, z: (b.lo.z + b.hi.z) / 2, y: b.y, r: 0, h: b.hi.y - b.y, w: b.hi.x - b.lo.x, d: b.hi.z - b.lo.z, color: b.tint });
+    houseCrates.push(...crates);
+  };
+  if (k.king) {
+    const t = makeTower(0, 0, at);
+    addBuilding(t.b, 'tower', t.crates);
+  }
+  for (let i = 0, t = 0; i < k.houses && t < 400; t++) {
+    const p = randIn(0.45);
+    const alongX = R() < 0.5;
+    const long = 7.2 + R() * 1.8;
+    const short = 5.2 + R() * 1.4;
+    const hw = (alongX ? long : short) / 2 + 1.6;
+    const hd = (alongX ? short : long) / 2 + 1.6;
+    if (!free(p.x, p.z, Math.max(hw, hd) + 1.5)) continue;
+    if ([[-1, -1], [1, -1], [-1, 1], [1, 1]].some(([sx, sz]) => ell(p.x + sx * hw, p.z + sz * hd) > 0.72)) continue;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let x = -hw; x <= hw; x += 1)
+      for (let z = -hd; z <= hd; z += 1) {
+        const h = at(p.x + x, p.z + z);
+        lo = Math.min(lo, h);
+        hi = Math.max(hi, h);
+      }
+    if (hi - lo > 1.4) continue;
+    const h = makeHouse(p.x, p.z, long, short, alongX, R, at);
+    addBuilding(h.b, 'house', h.crates);
     i++;
   }
-  if (k.king) obs.push({ kind: 'tower', x: 0, z: 0, y: at(0, 0) - 0.5, r: 0, h: 9, w: 6, d: 6, color: 0xf1c453 });
   for (let i = 0, t = 0; i < k.rocks && t < 200; t++) {
     const p = randIn(0.82);
     const r = 0.9 + R() * 1.5;
@@ -211,12 +607,8 @@ export function makeDeck(k: Kind, seed: number): Deck {
     obs.push({ kind: k.flora, x: p.x, z: p.z, y: at(p.x, p.z) - 0.2, r: k.flora === 'crystal' ? 0.8 : 0.5, h: 4.5 + R() * 3, w: 0, d: 0, color: 0 });
     i++;
   }
-  // Loot crates: some next to houses, the rest anywhere.
-  for (const o of obs.filter((o) => o.kind === 'house'))
-    for (const s of [-1, 1]) {
-      const x = o.x + s * (o.w / 2 + 1.4);
-      if (free(x, o.z, 0.8) && ell(x, o.z) < 0.85) deck.crates.push({ x, z: o.z, y: at(x, o.z) });
-    }
+  // Loot crates: inside the buildings, and the rest anywhere.
+  deck.crates.push(...houseCrates);
   for (let t = 0; deck.crates.length < k.crates && t < 400; t++) {
     const p = randIn(0.8);
     if (free(p.x, p.z, 1) && slope(p.x, p.z, 1) < 2) deck.crates.push({ x: p.x, z: p.z, y: at(p.x, p.z) });

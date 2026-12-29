@@ -14,7 +14,7 @@ import { gunModel } from './guns';
 import {
   HAZE,
   SUN_DIR,
-  buildingMesh,
+  buildingView,
   crateParts,
   deckGeometry,
   grassField,
@@ -612,10 +612,10 @@ export class TitanView {
           break;
         case 'house':
         case 'tower':
-          list.forEach((o, i) => this.group.add(buildingMesh(o, seed + i * 31, true)));
           break;
       }
     }
+    for (const b of d.buildings) this.group.add(buildingView(b, true));
     const grass = grassField(d, seed + 5, q === 'high' ? 1 : 0.5);
     if (grass) {
       this.grass = grass;
@@ -1404,7 +1404,16 @@ export class ShoulderCam {
     const fwd = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
     const right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
     const back = fwd.clone().multiplyScalar(-1);
-    let pivot = eye.clone().addScaledVector(right, side).add(new THREE.Vector3(0, up, 0));
+    // Never put the camera on the far side of a wall or ceiling from you.
+    const clear = (from: THREE.Vector3, to: THREE.Vector3) => {
+      const v = to.clone().sub(from);
+      const len = v.length();
+      if (len < 1e-3) return to;
+      v.divideScalar(len);
+      const hit = m.cast(from, v, len + 0.25, p.id, false, false);
+      return hit ? from.clone().addScaledVector(v, Math.max(0, hit.t - 0.25)) : to;
+    };
+    let pivot = clear(eye, eye.clone().addScaledVector(right, side).add(new THREE.Vector3(0, up, 0)));
     let d = dist;
     if (d > 0.3) {
       // Pull the camera in front of walls and hills; if that gets too close, lift it up instead.
@@ -1414,8 +1423,9 @@ export class ShoulderCam {
       };
       d = room(pivot);
       for (let k = 0; k < 3 && d < 1.8; k++) {
-        up += 0.9;
-        const higher = eye.clone().addScaledVector(right, side).add(new THREE.Vector3(0, up, 0));
+        const higher = clear(pivot, pivot.clone().add(new THREE.Vector3(0, 0.9, 0)));
+        if (higher.y - pivot.y < 0.3) break;
+        up += higher.y - pivot.y;
         const d2 = room(higher);
         if (d2 > d) {
           d = d2;
@@ -1425,7 +1435,7 @@ export class ShoulderCam {
       this.close = d < 1.2 && z < 0.5;
     } else this.close = false;
     const want = pivot.clone().addScaledVector(fwd, -d);
-    const g = m.support(want.x, want.z);
+    const g = m.support(want.x, want.z, want.y + 0.3);
     if (g.h !== NO_LAND && want.y < g.h + 0.4) want.y = g.h + 0.4;
     if (want.y < 0.4) want.y = 0.4;
     if (!this.ready) {

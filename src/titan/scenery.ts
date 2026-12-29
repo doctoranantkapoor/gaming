@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { colorTex, normalTex, pbr, type TexName } from './assets';
-import { NO_LAND, deckAt, fbm, rng, type Deck, type Flora, type Kind, type Obstacle, type TitanId } from './world';
+import { NO_LAND, deckAt, fbm, rng, type Building, type Deck, type Flora, type Kind, type Obstacle, type TitanId } from './world';
 
 export const SUN_DIR = new THREE.Vector3(0.45, 0.62, 0.35).normalize();
 export const HAZE = new THREE.Color('#b4cde0');
@@ -645,7 +645,7 @@ function boxUV(w: number, h: number, d: number, s: number) {
   return g;
 }
 
-const WALL_TINTS = [0xf3e2b8, 0xf0d0c0, 0xd8e8d0, 0xf4f2ea, 0xe6d2b0, 0xd4e0ec, 0xf0e6c8];
+const WALL_TINTS = [0xf6dc96, 0xf4b8a0, 0xb8e0b0, 0xf6f2e8, 0xeec08a, 0xb0d0f0, 0xe0c4ec];
 
 function houseMats() {
   return {
@@ -655,96 +655,203 @@ function houseMats() {
     glass: cached('h-glass', () => new THREE.MeshStandardMaterial({ color: 0x1a2530, roughness: 0.05, metalness: 0.9 })),
     tank: cached('h-tank', () => new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.55 })),
     metal: cached('h-metal', () => new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.45, metalness: 0.7 })),
-    brick: cached('h-brick', () => pbr('brick', { repeat: 1, rough: 0.9 })),
+    brick: cached('h-brick', () => glow(pbr('brick', { repeat: 1, rough: 0.9 }), 0x2c2620)),
     slate: cached('h-slate', () => pbr('slate', { repeat: 1, rough: 0.8 })),
   };
 }
+/** A little light of its own, so rooms in shade aren't gloomy grey. */
+function glow<T extends THREE.MeshStandardMaterial>(m: T, c: number): T {
+  m.emissive.set(c);
+  m.emissiveMap = m.map;
+  return m;
+}
 function wallMat(i: number) {
-  return cached(`h-wall-${i}`, () => pbr(i % 3 === 2 ? 'paint' : 'plaster', { repeat: 1, tint: WALL_TINTS[i % WALL_TINTS.length], rough: 0.92, bump: 0.6 }));
+  return cached(`h-wall-${i}`, () => glow(pbr(i % 3 === 2 ? 'paint' : 'plaster', { repeat: 1, tint: WALL_TINTS[i % WALL_TINTS.length], rough: 0.92, bump: 0.6 }), 0x37322a));
 }
 
-/** A flat-roofed concrete house (or the King's brick tower) with windows, a door and a roof tank. */
-export function buildingMesh(o: Obstacle, seed: number, shadows: boolean): THREE.Group {
+let floorTex: THREE.CanvasTexture | null = null;
+/** Cream floor tiles with grey grout (4 × 4 tiles per texture). */
+function floorTiles() {
+  if (floorTex) return floorTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  const R = rng(77);
+  g.fillStyle = '#9a958c';
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4; i++)
+    for (let j = 0; j < 4; j++) {
+      const l = 84 + R() * 6;
+      g.fillStyle = `hsl(${36 + R() * 8}, ${18 + R() * 10}%, ${l}%)`;
+      g.fillRect(i * 64 + 2, j * 64 + 2, 60, 60);
+      // Faint marble streaks.
+      g.strokeStyle = `rgba(150,140,125,${0.12 + R() * 0.12})`;
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(i * 64 + 4 + R() * 20, j * 64 + 4);
+      g.bezierCurveTo(i * 64 + R() * 60, j * 64 + 20 + R() * 20, i * 64 + R() * 60, j * 64 + 40, i * 64 + 30 + R() * 30, j * 64 + 60);
+      g.stroke();
+    }
+  floorTex = new THREE.CanvasTexture(c);
+  floorTex.colorSpace = THREE.SRGBColorSpace;
+  floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
+  floorTex.anisotropy = 4;
+  return floorTex;
+}
+
+/** Texture coordinates in metres from where each face sits, so pieces of one wall line up. */
+function worldUV(g: THREE.BufferGeometry, s: number) {
+  const pos = g.attributes.position;
+  const nrm = g.attributes.normal;
+  const uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const ax = Math.abs(nrm.getX(i));
+    const ay = Math.abs(nrm.getY(i));
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (ay > 0.5) uv.setXY(i, x * s, z * s);
+    else if (ax > 0.5) uv.setXY(i, z * s, y * s);
+    else uv.setXY(i, x * s, y * s);
+  }
+  return g;
+}
+
+const SHUTTERS = [0x4fc0a8, 0x5b9be6, 0xe0674d, 0x9ccc5a, 0x4a9ad6, 0xf0a040, 0x9a82e0];
+
+/**
+ * A house (or the King's tower) you can walk into, drawn from the same solid boxes the game uses:
+ * walls with real holes for doors and windows, tiled floors, ceilings, stairs, furniture, a roof
+ * with a low wall and a water tank. Positions are on the Titan's back (local).
+ */
+export function buildingView(b: Building, shadows: boolean): THREE.Group {
   const M = houseMats();
   const g = new THREE.Group();
-  g.position.set(o.x, o.y, o.z);
-  const R = rng(seed);
-  const tower = o.kind === 'tower';
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, ry = 0) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.rotation.y = ry;
-    m.castShadow = shadows;
-    m.receiveShadow = shadows;
-    g.add(m);
+  const tower = b.kind === 'tower';
+  const parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const put = (mat: THREE.Material, geo: THREE.BufferGeometry) => {
+    const l = parts.get(mat) ?? [];
+    l.push(geo.index ? geo.toNonIndexed() : geo);
+    parts.set(mat, l);
+  };
+  const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, s = 0.5) => {
+    const geo = new THREE.BoxGeometry(Math.max(0.01, x1 - x0), Math.max(0.01, y1 - y0), Math.max(0.01, z1 - z0));
+    geo.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    return worldUV(geo, s);
+  };
+  const wall = tower ? M.brick : wallMat(b.tint);
+  const shutter = cached(`h-shutter-${b.tint}`, () => {
+    const c = SHUTTERS[b.tint % SHUTTERS.length];
+    const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, emissive: c, emissiveIntensity: 0.18 });
     return m;
-  };
-  const { w, d, h } = o;
-  const wall = tower ? M.brick : wallMat(Math.floor(R() * WALL_TINTS.length));
-  // Plinth, walls, roof slab and a low wall round the roof.
-  add(boxUV(w + 0.3, 0.5, d + 0.3, 0.5), M.concrete, 0, 0.1, 0);
-  add(boxUV(w, h, d, tower ? 0.6 : 0.4), wall, 0, h / 2, 0);
-  add(boxUV(w + 0.35, 0.2, d + 0.35, 0.5), tower ? M.slate : M.concrete, 0, h + 0.02, 0);
-  const pt = 0.12;
-  const ph = tower ? 0.0 : 0.28;
-  if (ph > 0) {
-    add(boxUV(w + 0.35, ph, pt, 0.5), M.concrete, 0, h + 0.12 + ph / 2, (d + 0.35) / 2 - pt / 2);
-    add(boxUV(w + 0.35, ph, pt, 0.5), M.concrete, 0, h + 0.12 + ph / 2, -(d + 0.35) / 2 + pt / 2);
-    add(boxUV(pt, ph, d + 0.35, 0.5), M.concrete, (w + 0.35) / 2 - pt / 2, h + 0.12 + ph / 2, 0);
-    add(boxUV(pt, ph, d + 0.35, 0.5), M.concrete, -(w + 0.35) / 2 + pt / 2, h + 0.12 + ph / 2, 0);
-  } else {
-    // Battlements on the tower.
-    for (let i = -2; i <= 2; i++)
-      for (const s of [-1, 1]) {
-        add(boxUV(0.6, 0.6, 0.4, 0.6), M.brick, i * (w / 5), h + 0.42, s * (d / 2 + 0.05));
-        add(boxUV(0.4, 0.6, 0.6, 0.6), M.brick, s * (w / 2 + 0.05), h + 0.42, i * (d / 5));
+  });
+  const tiles = cached('h-floor', () => new THREE.MeshStandardMaterial({ map: floorTiles(), roughness: 0.35, metalness: 0, emissive: 0x2a2722 }));
+  const ceiling = cached('h-ceiling', () => new THREE.MeshStandardMaterial({ color: 0xf6f2ea, roughness: 0.95, emissive: 0x9c968a }));
+  const lamp = cached('h-lamp', () => new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4dc, emissiveIntensity: 1.6 }));
+  const sheet = cached('h-sheet', () => pbr('fabric', { repeat: 1, tint: 0xb8c8e8, rough: 0.95 }));
+  const pillow = cached('h-pillow', () => new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.9 }));
+
+  for (const q of b.boxes) {
+    const geo = box(q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, q.m === 'brick' ? 0.6 : 0.45);
+    switch (q.m) {
+      case 'wall':
+      case 'brick':
+        put(wall, geo);
+        break;
+      case 'parapet':
+        put(tower ? M.brick : wall, geo);
+        break;
+      case 'floor':
+        put(q.y0 < b.floor - 0.4 ? M.concrete : M.wood, geo);
+        break;
+      case 'roof':
+        put(tower ? M.slate : M.concrete, geo);
+        break;
+      case 'stair':
+        put(M.concrete, geo);
+        break;
+      case 'furn': {
+        if (q.f === 'bed') {
+          put(M.wood, box(q.x0, q.y0, q.z0, q.x1, q.y0 + 0.28, q.z1, 1));
+          put(sheet, box(q.x0 + 0.04, q.y0 + 0.28, q.z0 + 0.04, q.x1 - 0.04, q.y1, q.z1 - 0.04, 1));
+          // A pillow at one end.
+          const long = q.x1 - q.x0 > q.z1 - q.z0;
+          if (long) put(pillow, box(q.x0 + 0.1, q.y1, q.z0 + 0.15, q.x0 + 0.5, q.y1 + 0.12, q.z1 - 0.15, 1));
+          else put(pillow, box(q.x0 + 0.15, q.y1, q.z0 + 0.1, q.x1 - 0.15, q.y1 + 0.12, q.z0 + 0.5, 1));
+        } else if (q.f === 'cupboard') {
+          put(M.wood, geo);
+          put(M.frame, box(q.x0 - 0.01, q.y1 - 0.06, q.z0 - 0.01, q.x1 + 0.01, q.y1, q.z1 + 0.01, 1));
+        } else if (q.f === 'tank') {
+          const r = Math.min(q.x1 - q.x0, q.z1 - q.z0) / 2;
+          const h = q.y1 - q.y0;
+          const cyl = new THREE.CylinderGeometry(r, r, h - 0.15, 18);
+          cyl.translate((q.x0 + q.x1) / 2, q.y0 + 0.15 + (h - 0.15) / 2, (q.z0 + q.z1) / 2);
+          put(M.tank, cyl);
+          put(M.concrete, box(q.x0, q.y0, q.z0, q.x1, q.y0 + 0.15, q.z1));
+          const lid = new THREE.CylinderGeometry(0.2, 0.2, 0.1, 12);
+          lid.translate((q.x0 + q.x1) / 2, q.y1 + 0.05, (q.z0 + q.z1) / 2);
+          put(M.tank, lid);
+        }
+        break;
       }
+    }
   }
-  // Door with a frame and a step.
-  add(boxUV(1.3, 2.3, 0.08, 1), M.frame, 0, 1.2, d / 2 + 0.03);
-  add(boxUV(1.1, 2.15, 0.1, 1), M.wood, 0, 1.13, d / 2 + 0.05);
-  add(boxUV(1.6, 0.18, 0.5, 1), M.concrete, 0, 0.36, d / 2 + 0.25);
-  // Windows on every side.
-  const win = (x: number, z: number, ry: number, ww = 1.0, wh = 1.1, y = h * 0.58) => {
-    const f = new THREE.Group();
-    f.position.set(x, y, z);
-    f.rotation.y = ry;
-    const a = (geo: THREE.BufferGeometry, mat: THREE.Material, px: number, py: number, pz: number) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(px, py, pz);
-      f.add(m);
+  // Tiled floors, white ceilings with a light in the middle (just above / below the slabs).
+  for (const r of b.rooms) {
+    if (!tower) {
+      put(tiles, box(r.x0, b.floor, r.z0, r.x1, b.floor + 0.012, r.z1, 0.5));
+      put(ceiling, box(r.x0, b.top - 0.3 - 0.012, r.z0, r.x1, b.top - 0.3, r.z1, 0.5));
+      const cx = (r.x0 + r.x1) / 2;
+      const cz = (r.z0 + r.z1) / 2;
+      put(lamp, box(cx - 0.3, b.top - 0.36, cz - 0.3, cx + 0.3, b.top - 0.312, cz + 0.3, 1));
+    } else put(M.wood, box(r.x0, b.floor, r.z0, r.x1, b.floor + 0.012, r.z1, 0.5));
+  }
+  if (tower)
+    for (const q of b.boxes)
+      if ((q.m === 'floor' || q.m === 'roof') && q.y0 > b.floor + 1) put(ceiling, box(q.x0, q.y0 - 0.012, q.z0, q.x1, q.y0, q.z1, 0.5));
+  // Frames round every door and window, sills and painted shutters folded back.
+  for (const h of b.holes) {
+    const tx = -h.nz;
+    const tz = h.nx;
+    const at = (a: number, out: number) => ({ x: h.x + tx * a + h.nx * out, z: h.z + tz * a + h.nz * out });
+    const strip = (a0: number, a1: number, y0: number, y1: number, o0: number, o1: number, mat: THREE.Material) => {
+      const p = at(a0, o0);
+      const q = at(a1, o1);
+      put(mat, box(Math.min(p.x, q.x), y0, Math.min(p.z, q.z), Math.max(p.x, q.x), y1, Math.max(p.z, q.z), 1));
     };
-    a(new THREE.BoxGeometry(ww + 0.16, wh + 0.16, 0.06), M.frame, 0, 0, 0.02);
-    a(new THREE.BoxGeometry(ww, wh, 0.07), M.glass, 0, 0, 0.03);
-    a(new THREE.BoxGeometry(0.05, wh, 0.09), M.frame, 0, 0, 0.04);
-    a(new THREE.BoxGeometry(ww + 0.3, 0.07, 0.18), M.concrete, 0, -wh / 2 - 0.08, 0.08);
-    g.add(f);
-  };
-  const nx = Math.max(1, Math.floor(w / 3));
-  for (let i = 0; i < nx; i++) {
-    const x = -w / 2 + ((i + 0.5) / nx) * w;
-    if (Math.abs(x) > 1.0) win(x, d / 2 + 0.01, 0);
-    win(x, -d / 2 - 0.01, Math.PI);
+    const w2 = h.w / 2;
+    const f = 0.09;
+    const frame = tower ? M.concrete : M.frame;
+    strip(-w2 - f, -w2, h.y0 - (h.door ? 0 : f), h.y1 + f, -0.02, 0.05, frame);
+    strip(w2, w2 + f, h.y0 - (h.door ? 0 : f), h.y1 + f, -0.02, 0.05, frame);
+    strip(-w2 - f, w2 + f, h.y1, h.y1 + f, -0.02, 0.05, frame);
+    if (!h.door) {
+      strip(-w2 - 0.12, w2 + 0.12, h.y0 - 0.1, h.y0, -0.02, 0.2, M.concrete);
+      if (!tower) {
+        strip(-w2 - f - w2, -w2 - f, h.y0, h.y1, 0.03, 0.07, shutter);
+        strip(w2 + f, w2 + f + w2, h.y0, h.y1, 0.03, 0.07, shutter);
+      }
+    }
   }
-  const nz = Math.max(1, Math.floor(d / 3));
-  for (let i = 0; i < nz; i++) {
-    const z = -d / 2 + ((i + 0.5) / nz) * d;
-    win(w / 2 + 0.01, z, Math.PI / 2);
-    win(-w / 2 - 0.01, z, -Math.PI / 2);
+  for (const [mat, list] of parts) {
+    const geo = mergeGeometries(list);
+    for (const l of list) l.dispose();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = shadows && mat !== ceiling;
+    mesh.receiveShadow = shadows;
+    g.add(mesh);
   }
   if (tower) {
-    for (const s of [-1, 1]) win(0, s * (d / 2 + 0.01), s > 0 ? 0 : Math.PI, 0.7, 1.0, h * 0.82);
-    const pole = add(new THREE.CylinderGeometry(0.06, 0.08, 5, 8), M.metal, 0, h + 2.7, 0);
+    const cx = (b.lo.x + b.hi.x) / 2;
+    const cz = (b.lo.z + b.hi.z) / 2;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 5, 8), M.metal);
+    pole.position.set(cx - 2.2, b.top + 2.5, cz + 2.2);
     pole.castShadow = shadows;
-    const flag = add(new THREE.PlaneGeometry(2.2, 1.3, 8, 4), cached('h-flag', () => new THREE.MeshStandardMaterial({ color: 0xd9a400, side: THREE.DoubleSide, roughness: 0.7 })), 1.12, h + 4.5, 0);
+    g.add(pole);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.3, 8, 4), cached('h-flag', () => new THREE.MeshStandardMaterial({ color: 0xd9a400, side: THREE.DoubleSide, roughness: 0.7 })));
+    flag.position.set(pole.position.x + 1.12, b.top + 4.3, pole.position.z);
     flag.name = 'flag';
-  } else {
-    // A black water tank on the roof (and sometimes an air-conditioner box).
-    const tx = (R() - 0.5) * (w - 2);
-    const tz = (R() - 0.5) * (d - 2);
-    add(new THREE.CylinderGeometry(0.55, 0.55, 1.1, 16), M.tank, tx, h + 0.68, tz);
-    add(new THREE.CylinderGeometry(0.2, 0.2, 0.12, 12), M.tank, tx, h + 1.28, tz);
-    if (R() < 0.6) add(boxUV(0.9, 0.6, 0.6, 1), M.metal, -tx * 0.6, h + 0.42, -tz * 0.6 + 0.4);
+    g.add(flag);
   }
   return g;
 }
@@ -789,4 +896,6 @@ export function disposeScenery() {
   matCache.clear();
   grassTex?.dispose();
   grassTex = null;
+  floorTex?.dispose();
+  floorTex = null;
 }

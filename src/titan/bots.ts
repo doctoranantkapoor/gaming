@@ -4,7 +4,7 @@
  * swimming to the nearest one). Skill (0..1) sets how well they aim and how fast they react.
  */
 import { EYE, WEAPONS, type Match, type Player, type WeaponId } from './sim';
-import { NO_LAND, titanRadius, toLocal, toWorld, wrapAngle } from './world';
+import { NO_LAND, titanLift, titanRadius, toLocal, toWorld, wrapAngle, type Building, type Spot } from './world';
 
 interface Brain {
   think: number;
@@ -12,6 +12,8 @@ interface Brain {
   target: number;
   tx: number;
   tz: number;
+  /** How high the thing we're walking to is (a crate upstairs, someone on a roof), if we know. */
+  ty?: number;
   /** Local landing spot on the Titan we drop onto. */
   lx: number;
   lz: number;
@@ -27,7 +29,7 @@ interface Brain {
   lastZ: number;
   escapeTo: number;
   cannon: number;
-  hunted: { x: number; z: number; t: number } | null;
+  hunted: { x: number; y: number; z: number; t: number } | null;
   landedAt?: number;
   hurtAt: number;
   hp: number;
@@ -162,7 +164,7 @@ export function botThink(m: Match, p: Player, dt: number) {
     }
     foe = best;
     b.target = best ? best.id : -1;
-    if (best) b.hunted = { x: best.x, z: best.z, t: m.time };
+    if (best) b.hunted = { x: best.x, y: best.y, z: best.z, t: m.time };
 
     // What to do.
     const here = p.on >= 0 ? m.titans[p.on] : null;
@@ -181,20 +183,29 @@ export function botThink(m: Match, p: Player, dt: number) {
       if (spot) {
         b.tx = spot.x;
         b.tz = spot.z;
+        b.ty = spot.y;
       } else b.goal = 'roam';
     }
     if (b.goal === 'roam' && (Math.hypot(b.tx - p.x, b.tz - p.z) < 3 || Math.random() < 0.1)) {
       if (here) {
-        // Somewhere on our Titan; near the middle late in the match.
+        // Somewhere on our Titan (not inside a wall); near the middle late in the match.
         const k = m.kingSinking && here.deck.kind.king ? 0.15 : 0.6;
-        const w = toWorld(here, (Math.random() * 2 - 1) * here.deck.hx * k, (Math.random() * 2 - 1) * here.deck.hz * k);
-        b.tx = w.x;
-        b.tz = w.z;
+        for (let tries = 0; tries < 6; tries++) {
+          const lx = (Math.random() * 2 - 1) * here.deck.hx * k;
+          const lz = (Math.random() * 2 - 1) * here.deck.hz * k;
+          if (here.deck.buildings.some((q) => inRect(q.core, lx, lz, 1))) continue;
+          const w = toWorld(here, lx, lz);
+          b.tx = w.x;
+          b.tz = w.z;
+          b.ty = undefined;
+          break;
+        }
       }
     }
     if (b.goal === 'hunt' && b.hunted) {
       b.tx = b.hunted.x;
       b.tz = b.hunted.z;
+      b.ty = b.hunted.y;
     }
   }
 
@@ -237,13 +248,13 @@ export function botThink(m: Match, p: Player, dt: number) {
         const gap = Math.hypot(to.x - p.x, to.z - p.z) - to.deck.reach * 0.7;
         if (cw && (gap > 22 || cd < 25)) {
           const w = cw as { x: number; z: number };
-          steerTo(w.x, w.z);
+          walkTo(w.x, w.z);
           if (cd < 1.6) {
             c.yaw = Math.atan2(to.x - p.x, to.z - p.z);
             c.jump = true;
             return;
           }
-        } else steerTo(to.x, to.z);
+        } else walkTo(to.x, to.z);
       }
     }
   } else if (b.goal === 'fight' && foe) {
@@ -267,7 +278,13 @@ export function botThink(m: Match, p: Player, dt: number) {
   } else if (b.goal === 'heal') {
     if (p.hp < 60 && p.meds > 0) c.use = 'med';
     else if (p.juices > 0) c.use = 'juice';
-  } else steerTo(b.tx, b.tz);
+  } else walkTo(b.tx, b.tz, b.ty);
+
+  /** Head for a spot on foot: through doors, round houses and up or down stairs on the way. */
+  function walkTo(x: number, z: number, y?: number) {
+    const w = route(m, p, x, z, y);
+    steerTo(w.x, w.z);
+  }
 
   function steerTo(x: number, z: number) {
     const dx = x - p.x;
@@ -358,6 +375,183 @@ function steer(c: Player['cmd'], dx: number, dz: number, k: number) {
   c.yaw = Math.atan2(dx, dz);
 }
 
+/* ---------------- finding the way in and out of houses ---------------- */
+
+type Rect = { x0: number; z0: number; x1: number; z1: number };
+type P2 = { x: number; z: number };
+
+function inRect(r: Rect, x: number, z: number, pad = 0) {
+  return x > r.x0 - pad && x < r.x1 + pad && z > r.z0 - pad && z < r.z1 + pad;
+}
+
+/** Does the line from a to b cross this box (grown by pad)? */
+function crosses(r: Rect, a: P2, b: P2, pad: number) {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  for (const [p, q] of [
+    [-dx, a.x - (r.x0 - pad)],
+    [dx, r.x1 + pad - a.x],
+    [-dz, a.z - (r.z0 - pad)],
+    [dz, r.z1 + pad - a.z],
+  ]) {
+    if (Math.abs(p) < 1e-9) {
+      if (q < 0) return false;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+const PAD = 0.5;
+
+/** Walking on open ground: go round any house in the way (by its nearest corner). */
+function around(bs: Building[], me: P2, to: P2): P2 {
+  let hit: Building | null = null;
+  let hd = Infinity;
+  for (const b of bs) {
+    if (inRect(b.core, me.x, me.z, PAD) || !crosses(b.core, me, to, PAD)) continue;
+    const d = Math.hypot((b.core.x0 + b.core.x1) / 2 - me.x, (b.core.z0 + b.core.z1) / 2 - me.z);
+    if (d < hd) {
+      hd = d;
+      hit = b;
+    }
+  }
+  if (!hit) return to;
+  const r = hit.core;
+  const g = PAD + 0.9;
+  let best = to;
+  let bd = Infinity;
+  for (const c of [
+    { x: r.x0 - g, z: r.z0 - g },
+    { x: r.x1 + g, z: r.z0 - g },
+    { x: r.x0 - g, z: r.z1 + g },
+    { x: r.x1 + g, z: r.z1 + g },
+  ]) {
+    if (crosses(r, me, c, PAD)) continue;
+    const d = Math.hypot(c.x - me.x, c.z - me.z) + Math.hypot(to.x - c.x, to.z - c.z);
+    if (d < bd) {
+      bd = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/** Follow a path of spots (up or down stairs): the next spot after the stretch we're on. */
+function follow(path: Spot[], me: P2, my: number): P2 {
+  let bi = -1;
+  let bd = Infinity;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const a = path[i];
+    const c = path[i + 1];
+    const dx = c.x - a.x;
+    const dz = c.z - a.z;
+    const l2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((me.x - a.x) * dx + (me.z - a.z) * dz) / l2));
+    const d = Math.hypot(a.x + dx * t - me.x, a.z + dz * t - me.z, (a.y + (c.y - a.y) * t - my) * 1.5);
+    if (d < bd) {
+      bd = d;
+      bi = i;
+    }
+  }
+  if (bi < 0 || bd > 1.6) return path[0];
+  const next = path[bi + 1];
+  if (Math.hypot(next.x - me.x, next.z - me.z) < 0.5 && bi + 2 < path.length) return path[bi + 2];
+  return next;
+}
+
+type Place = { b: number; room: number; up: boolean } | null;
+
+/** Which house (and room) a spot is in, or up on (a roof, the stairs, an upper floor). */
+function placeOf(bs: Building[], x: number, z: number, y: number | undefined): Place {
+  for (let i = 0; i < bs.length; i++) {
+    const b = bs[i];
+    if (!inRect(b.core, x, z)) continue;
+    if (y !== undefined && y > b.floor + 1.2) return { b: i, room: -1, up: true };
+    for (let r = 0; r < b.rooms.length; r++) if (inRect(b.rooms[r], x, z)) return { b: i, room: r, up: false };
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Where to walk next on our way to (tx, ty, tz): in and out by the doors, between rooms by the
+ * doorway, round houses, and up or down the stairs. No memory needed: it works it out every time.
+ */
+export function route(m: Match, p: Player, tx: number, tz: number, ty?: number): { x: number; z: number } {
+  if (p.mode !== 'walk' || p.on < 0) return { x: tx, z: tz };
+  const t = m.titans[p.on];
+  const bs = t.deck.buildings;
+  if (!bs.length) return { x: tx, z: tz };
+  const lift = titanLift(t, m.time);
+  const me = toLocal(t, p.x, p.z);
+  const my = p.y - lift;
+  const to = toLocal(t, tx, tz);
+  const toY = ty === undefined ? undefined : ty - lift;
+  const W = (q: P2) => toWorld(t, q.x, q.z);
+  const pm = placeOf(bs, me.x, me.z, my);
+  const pt = placeOf(bs, to.x, to.z, toY);
+
+  // Up on a house: same level as the target? Straight there. Otherwise up or down the stairs.
+  if (pm?.up) {
+    const b = bs[pm.b];
+    if (pt?.up && pt.b === pm.b && toY !== undefined && Math.abs(toY - my) < 1.4) return W(to);
+    const goingUp = pt?.up && pt.b === pm.b && toY !== undefined && toY > my;
+    return W(follow(goingUp ? b.path : [...b.path].reverse(), me, my));
+  }
+  // The target is up on a house: go round to its stairs and climb.
+  if (pt?.up) {
+    const b = bs[pt.b];
+    const f = follow(b.path, me, my);
+    return W(f === b.path[0] ? around(bs, me, f) : f);
+  }
+  // Inside a room.
+  if (pm) {
+    const b = bs[pm.b];
+    if (pt && pt.b === pm.b) {
+      if (pt.room === pm.room || !b.gaps.length) return W(to);
+      return W(through(b.gaps[0], me, pt.room === 1 ? 1 : -1, to));
+    }
+    // Out by our room's door (or into the other room first, if ours has none).
+    const door = b.doors.find((d) => d.room === pm.room);
+    if (!door && b.gaps.length) return W(through(b.gaps[0], me, pm.room === 0 ? 1 : -1, to));
+    if (door) return W(through(door, me, 1, null));
+    return W(to);
+  }
+  // Outside, going in: to the door of the room it's in (or any door, and then the doorway).
+  if (pt) {
+    const b = bs[pt.b];
+    const door = b.doors.find((d) => d.room === pt.room) ?? b.doors[0];
+    const s = (me.x - door.x) * door.nx + (me.z - door.z) * door.nz;
+    const lat = Math.abs(-(me.x - door.x) * door.nz + (me.z - door.z) * door.nx);
+    if (s < 2.6 && s > -0.6 && lat < 0.4) return W({ x: door.x - door.nx * 1.1, z: door.z - door.nz * 1.1 });
+    const out = { x: door.x + door.nx * 1.7, z: door.z + door.nz * 1.7 };
+    return W(around(bs, me, out));
+  }
+  // Outside to outside: just go round any house in the way.
+  return W(around(bs, me, to));
+}
+
+/**
+ * Through a doorway (a door: dir 1 = out; a gap between rooms: dir 1 = from the first room into the
+ * second). Line up with it first, then walk through, then on to `then`.
+ */
+function through(d: { x: number; z: number; nx: number; nz: number }, me: P2, dir: number, then: P2 | null): P2 {
+  const nx = d.nx * dir;
+  const nz = d.nz * dir;
+  const s = (me.x - d.x) * nx + (me.z - d.z) * nz;
+  const lat = Math.abs(-(me.x - d.x) * nz + (me.z - d.z) * nx);
+  if (s > 0.35) return then ?? { x: d.x + nx * 1.7, z: d.z + nz * 1.7 };
+  if (lat > 0.3 && s < -0.25) return { x: d.x - nx * 0.9, z: d.z - nz * 0.9 };
+  return { x: d.x + nx * 1.7, z: d.z + nz * 1.7 };
+}
+
 /** The nearest Titan that isn't diving (the King if nothing else). */
 export function nearestSafe(m: Match, p: Player): number {
   let best = -1;
@@ -375,8 +569,8 @@ export function nearestSafe(m: Match, p: Player): number {
 }
 
 /** A crate or a useful thing on the ground, on our Titan, not too far. */
-function nearestLoot(m: Match, p: Player): { x: number; z: number } | null {
-  let best: { x: number; z: number } | null = null;
+function nearestLoot(m: Match, p: Player): { x: number; y: number; z: number } | null {
+  let best: { x: number; y: number; z: number } | null = null;
   let bd = 55;
   for (const c of m.crates) {
     if (c.open || c.titan !== p.on) continue;

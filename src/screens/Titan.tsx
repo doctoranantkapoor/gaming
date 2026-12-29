@@ -92,6 +92,7 @@ function Lobby({ me, touch, settings, setSettings, onPlay }: { me: Profile; touc
           <li>🪂 Drop from the sky onto a giant Titan</li>
           <li>📦 Open crates for guns, med kits and shields</li>
           <li>☸️ Grab the wheel on a Titan's head and steer it anywhere</li>
+          <li>🏠 Walk into houses for loot · climb the outside stairs to the roof · the King's tower has three floors</li>
           <li>⚠️ Titans dive under the sea! Drive, glide or fire a 🚀 cannon to another one</li>
           <li>💫 Knocked out in the first 90 seconds? You parachute back in once</li>
           <li>👑 The final fight is on the sinking King Titan</li>
@@ -370,8 +371,8 @@ function MatchScreen({
     const canvas = canvasRef.current!;
     const view = new TitanView3D(canvas, match, myId, touch ? 'low' : 'high');
     const net = online ? new MatchNet(online.party, online.roster, match, myId) : null;
-    if (import.meta.env.DEV) Object.assign(window, { __titan: match, __titanView: view, __titanNet: net });
     const cam = new ShoulderCam();
+    if (import.meta.env.DEV) Object.assign(window, { __titan: match, __titanView: view, __titanNet: net, __titanCam: cam });
     const meP = match.players[myId];
     let raf = 0;
     let last = performance.now();

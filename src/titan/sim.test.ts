@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Match, PICK, DIVE_TIMES, KING_SINK_AT, SECOND_CHANCE, WEAPONS, rayBox, rayCylinder, type Ev } from './sim';
 import { botThink } from './bots';
-import { KINDS, NO_LAND, deckAt, groundAt, makeDeck, makeTitans, toLocal, toWorld } from './world';
+import { KINDS, NO_LAND, deckAt, groundAt, makeDeck, makeTitans, titanLift, toLocal, toWorld } from './world';
 import { randomAvatar } from '../game/avatar';
 
 const entrants = (n: number) =>
@@ -204,5 +204,188 @@ describe('Titans: driving and second chances', () => {
     const p = m.players.find((q) => q.alive)!;
     m.hurt(p, 500, -1, false, 'shot', null);
     expect(p.alive).toBe(false);
+  });
+});
+
+describe('Titans: buildings you can walk into', () => {
+  /** A match paused in the play phase with one player put on a Titan that has houses. */
+  const setup = () => {
+    const m = new Match({ seed: 31, entrants: entrants(2) });
+    while (m.phase === 'pick') m.step(1 / 60);
+    const ti = m.titans.findIndex((t) => t.deck.buildings.some((b) => b.kind === 'house') && !t.deck.kind.king);
+    const t = m.titans[ti];
+    // Keep the Titans still so local and world line up for the whole test.
+    for (const tt of m.titans) (tt as { diveAt: number }).diveAt = Infinity;
+    const b = t.deck.buildings.find((q) => q.kind === 'house')!;
+    const p = m.players[0];
+    m.players[1].mode = 'wait';
+    const put = (lx: number, lz: number, ly?: number) => {
+      const w = toWorld(t, lx, lz);
+      p.mode = 'walk';
+      p.on = ti;
+      p.x = w.x;
+      p.z = w.z;
+      p.vx = p.vz = p.vy = 0;
+      p.y = ly !== undefined ? ly + titanLift(t, m.time) : m.support(w.x, w.z, b.floor + titanLift(t, m.time) + 0.6).h;
+    };
+    /** Walk towards a local point for a while (re-aiming every step, as the Titan swims). */
+    const walkTo = (lx: number, lz: number, secs: number) => {
+      for (let i = 0; i < secs * 60; i++) {
+        const w = toWorld(t, lx, lz);
+        const dx = w.x - p.x;
+        const dz = w.z - p.z;
+        const d = Math.hypot(dx, dz);
+        p.cmd = { ...p.cmd, mx: d > 0.2 ? dx / d : 0, mz: d > 0.2 ? dz / d : 0, sprint: false, jump: false };
+        p.hp = 100;
+        m.step(1 / 60);
+      }
+    };
+    const local = () => {
+      const l = toLocal(t, p.x, p.z);
+      return { x: l.x, z: l.z, y: p.y - titanLift(t, m.time) };
+    };
+    return { m, t, ti, b, p, put, walkTo, local };
+  };
+
+  it('every house has rooms, two doors, stairs and loot inside', () => {
+    for (const [i, k] of KINDS.entries()) {
+      const d = makeDeck(k, 40 + i);
+      const houses = d.buildings.filter((b) => b.kind === 'house');
+      expect(houses.length).toBeGreaterThan(0);
+      for (const b of houses) {
+        expect(b.doors.length).toBe(2);
+        expect(b.rooms.length).toBeGreaterThan(0);
+        expect(b.stairs).not.toBeNull();
+        expect(b.top - b.floor).toBeGreaterThan(3);
+        const inside = d.crates.filter((c) => b.rooms.some((r) => c.x > r.x0 && c.x < r.x1 && c.z > r.z0 && c.z < r.z1));
+        expect(inside.length).toBeGreaterThan(0);
+      }
+      if (k.king) expect(d.buildings.some((b) => b.kind === 'tower')).toBe(true);
+    }
+  });
+
+  it('you walk in through the front door and out the back', () => {
+    const { b, put, walkTo, local } = setup();
+    const [front, back] = b.doors;
+    put(front.x + front.nx * 2, front.z + front.nz * 2);
+    walkTo(front.x - front.nx * 1.2, front.z - front.nz * 1.2, 2.5);
+    let l = local();
+    expect(b.rooms.some((r) => l.x > r.x0 && l.x < r.x1 && l.z > r.z0 && l.z < r.z1)).toBe(true);
+    expect(l.y).toBeCloseTo(b.floor, 0);
+    // Through the doorway between the rooms, and out the back.
+    for (const g of b.gaps) walkTo(g.x, g.z, 3);
+    walkTo(back.x - back.nx * 0.8, back.z - back.nz * 0.8, 3);
+    walkTo(back.x + back.nx * 2, back.z + back.nz * 2, 2.5);
+    l = local();
+    expect(Math.hypot(l.x - (back.x + back.nx * 2), l.z - (back.z + back.nz * 2))).toBeLessThan(0.6);
+  });
+
+  it('walls stop you', () => {
+    const { b, put, walkTo, local } = setup();
+    const r = b.rooms[0];
+    // Outside, next to the middle of a long wall: try to walk straight through it.
+    const cx = (r.x0 + r.x1) / 2;
+    const cz = (r.z0 + r.z1) / 2;
+    const wide = r.x1 - r.x0 > r.z1 - r.z0;
+    const ox = wide ? cx : b.lo.x - 1.2;
+    const oz = wide ? b.lo.z - 1.2 : cz;
+    put(ox, oz);
+    walkTo(cx, cz, 2);
+    const l = local();
+    expect(l.x > r.x0 && l.x < r.x1 && l.z > r.z0 && l.z < r.z1).toBe(false);
+  });
+
+  it('bullets stop at walls but fly through windows and doors', () => {
+    const { m, t, b } = setup();
+    const lift = titanLift(t, m.time);
+    const shoot = (fx: number, fz: number, y: number, tx: number, tz: number) => {
+      const a = toWorld(t, fx, fz);
+      const c = toWorld(t, tx, tz);
+      const dx = c.x - a.x;
+      const dz = c.z - a.z;
+      const d = Math.hypot(dx, dz);
+      const hit = m.cast({ x: a.x, y: y + lift, z: a.z }, { x: dx / d, y: 0, z: dz / d }, d, -1, false);
+      return hit ? hit.t / d : 1;
+    };
+    const win = b.holes.find((h) => !h.door)!;
+    const y = (win.y0 + win.y1) / 2;
+    // Through the window.
+    expect(shoot(win.x + win.nx * 4, win.z + win.nz * 4, y, win.x - win.nx * 1, win.z - win.nz * 1)).toBe(1);
+    // Beside the window, through solid wall.
+    const sx = -win.nz;
+    const sz = win.nx;
+    const off = win.w / 2 + 0.5;
+    expect(shoot(win.x + win.nx * 4 + sx * off, win.z + win.nz * 4 + sz * off, y, win.x - win.nx + sx * off, win.z - win.nz + sz * off)).toBeLessThan(1);
+    // Through the front door.
+    const door = b.holes.find((h) => h.door)!;
+    expect(shoot(door.x + door.nx * 4, door.z + door.nz * 4, b.floor + 1.2, door.x - door.nx, door.z - door.nz)).toBe(1);
+  });
+
+  it('inside, you stand on the floor (not the roof); the outside stairs take you up to the roof', () => {
+    const { m, t, b, put, walkTo, local } = setup();
+    const r = b.rooms[0];
+    const w = toWorld(t, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
+    const lift = titanLift(t, m.time);
+    expect(m.support(w.x, w.z, b.floor + lift + 1).h - lift).toBeCloseTo(b.floor, 3);
+    expect(m.support(w.x, w.z).h - lift).toBeCloseTo(b.top, 3);
+    const s = b.stairs!;
+    put(s.foot.x, s.foot.z);
+    walkTo(s.top.x, s.top.z, 4);
+    walkTo(s.roof.x, s.roof.z, 2);
+    expect(local().y).toBeCloseTo(b.top, 0);
+  });
+
+  it("you can climb the King's tower to the top", () => {
+    const m = new Match({ seed: 33, entrants: entrants(2) });
+    while (m.phase === 'pick') m.step(1 / 60);
+    for (const tt of m.titans) (tt as { diveAt: number }).diveAt = Infinity;
+    const ti = m.titans.findIndex((t) => t.deck.kind.king);
+    const t = m.titans[ti];
+    const b = t.deck.buildings.find((q) => q.kind === 'tower')!;
+    const p = m.players[0];
+    m.players[1].mode = 'wait';
+    const door = b.doors[0];
+    const w0 = toWorld(t, door.x + door.nx * 2.5, door.z + door.nz * 2.5);
+    Object.assign(p, { mode: 'walk', on: ti, x: w0.x, z: w0.z, vx: 0, vy: 0, vz: 0 });
+    p.y = m.support(w0.x, w0.z, b.floor + titanLift(t, m.time) + 0.6).h;
+    const walkTo = (lx: number, lz: number, secs: number) => {
+      for (let i = 0; i < secs * 60; i++) {
+        const w = toWorld(t, lx, lz);
+        const dx = w.x - p.x;
+        const dz = w.z - p.z;
+        const d = Math.hypot(dx, dz);
+        p.cmd = { ...p.cmd, mx: d > 0.2 ? dx / d : 0, mz: d > 0.2 ? dz / d : 0, jump: false, sprint: false };
+        p.hp = 100;
+        m.step(1 / 60);
+      }
+    };
+    const y = () => p.y - titanLift(t, m.time);
+    const { x: cx, z: cz } = b;
+    walkTo(door.x, door.z + 1.2, 2);
+    walkTo(cx - 0.6, cz - 2.0, 1.5);
+    walkTo(cx - 2.1, cz - 2.45, 1.5);
+    expect(y()).toBeCloseTo(b.floor, 0);
+    walkTo(cx - 2.1, cz + 2.1, 3);
+    expect(y()).toBeCloseTo(b.floor + 4.2, 0);
+    walkTo(cx + 0.5, cz + 2.0, 2);
+    walkTo(cx + 2.1, cz + 2.0, 1);
+    walkTo(cx + 2.1, cz - 2.2, 3);
+    expect(y()).toBeCloseTo(b.top, 0);
+  });
+
+  it('jumping indoors, you bump your head on the ceiling', () => {
+    const { b, p, put, m, local } = setup();
+    const r = b.rooms[0];
+    put((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
+    let maxY = 0;
+    p.cmd = { ...p.cmd, mx: 0, mz: 0, jump: true };
+    m.step(1 / 60);
+    p.cmd = { ...p.cmd, jump: false };
+    for (let i = 0; i < 90; i++) {
+      m.step(1 / 60);
+      maxY = Math.max(maxY, local().y);
+    }
+    expect(maxY + 1.8).toBeLessThanOrEqual(b.top - 0.3 + 0.01);
+    expect(local().y).toBeCloseTo(b.floor, 1);
   });
 });
